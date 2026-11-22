@@ -10,7 +10,7 @@
 import { describe, it, expect } from 'vitest';
 import { MeshTxBuilder } from '@meshsdk/core';
 import { parseOfferExpiry } from '../commands/swap.ts';
-import { validUntilSlot } from '../lib/swap-verify.ts';
+import { validUntilSlot, spentCoins } from '../lib/swap-verify.ts';
 import { AdaError } from '../lib/errors.ts';
 
 // A real preprod address (MeshJS's documented test address), used only as the
@@ -64,5 +64,18 @@ describe("the expiry is read from the offer's transaction", () => {
 
   it('refuses a transaction it cannot read', () => {
     expect(() => validUntilSlot('deadbeef')).toThrowError(/could not be decoded/);
+  });
+});
+
+describe('an offer whose coins are spent can never be taken', () => {
+  const ref = { input: { txHash: INPUT.txHash, outputIndex: INPUT.outputIndex } };
+  const other = { input: { txHash: 'b'.repeat(64), outputIndex: 1 } };
+
+  it('finds nothing spent while every coin it spends is still unspent', () => {
+    expect(spentCoins(transaction(), [other, ref])).toEqual([]);
+  });
+
+  it('names the coin that is no longer unspent', () => {
+    expect(spentCoins(transaction(), [other])).toEqual([{ ref: `${INPUT.txHash}#${INPUT.outputIndex}` }]);
   });
 });

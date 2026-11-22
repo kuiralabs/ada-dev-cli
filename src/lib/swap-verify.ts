@@ -150,6 +150,41 @@ export function validUntilSlot(txHex: string): number | undefined {
   return ttl === undefined ? undefined : Number(ttl);
 }
 
+/** A coin the offer's transaction spends that is no longer unspent on chain. */
+export interface SpentCoin {
+  /** `<tx-hash>#<index>`. */
+  ref: string;
+}
+
+/**
+ * The coins the offer's transaction spends that the chain no longer lists as
+ * unspent at either party's address. Once one is gone the chain refuses the
+ * transaction, so the offer can never be taken: the maker spent it elsewhere,
+ * or the taker did. `unspent` is both parties' coins as the chain lists them now.
+ */
+export function spentCoins(
+  txHex: string,
+  unspent: ReadonlyArray<{ input: { txHash: string; outputIndex: number } }>,
+): SpentCoin[] {
+  let inputs;
+  try {
+    inputs = cst.deserializeTx(txHex).body().inputs().values();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new AdaError(
+      'offer_unreadable',
+      `the offer's transaction could not be decoded: ${message}`,
+      EXIT_CHAIN_REJECTED,
+      'do not sign an offer whose transaction cannot be read',
+    );
+  }
+  const live = new Set(unspent.map((u) => `${u.input.txHash}#${u.input.outputIndex}`));
+  return inputs
+    .map((input) => `${input.transactionId().toString()}#${Number(input.index())}`)
+    .filter((ref) => !live.has(ref))
+    .map((ref) => ({ ref }));
+}
+
 export function claimMismatches(offer: SwapOffer, takerEffect: NetEffect): string[] {
   const problems: string[] = [];
 

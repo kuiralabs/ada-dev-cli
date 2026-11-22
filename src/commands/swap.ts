@@ -33,7 +33,7 @@ import {
   encodeOffer, decodeOffer, isExpired, OFFER_VERSION,
   type SwapOffer,
 } from '../lib/swap-offer.ts';
-import { netEffectFor, claimMismatches, assertClaimsMatch, validUntilSlot } from '../lib/swap-verify.ts';
+import { netEffectFor, claimMismatches, assertClaimsMatch, validUntilSlot, spentCoins } from '../lib/swap-verify.ts';
 import { fields, heading, ok, warn, emphasis } from '../ui/format.ts';
 import { dim } from '../ui/colors.ts';
 
@@ -265,6 +265,15 @@ async function inspect(args: Args): Promise<void> {
   const youGive = effect.losses;
   const youGet = effect.gains;
 
+  // A coin either party spent since the offer was built can never be spent by
+  // it: the chain refuses the whole transaction, so the offer is dead.
+  // An observer holds neither side, so the maker's coins are read as well.
+  const makerUtxos = iAmTaker || iAmMaker ? [] : await ctx.provider.fetchAddressUTxOs(offer.maker.address);
+  const spent = spentCoins(offer.tx, [...myUtxos, ...theirUtxos, ...makerUtxos]);
+  if (spent.length > 0) {
+    warnings.push(`${spent.length === 1 ? 'a coin' : `${spent.length} coins`} this offer spends ${spent.length === 1 ? 'has' : 'have'} been spent since it was built, so the chain will refuse it`);
+  }
+
   if (iAmTaker) {
     for (const problem of claimMismatches(offer, effect)) {
       warnings.push(`MISREPRESENTED: ${problem}`);
@@ -285,11 +294,15 @@ async function inspect(args: Args): Promise<void> {
       takerAddress: offer.taker.address,
       makerSigned: offer.makerSigned,
       expired,
+      // Coins the transaction spends that are no longer unspent: any one means
+      // the offer can never be taken.
+      spentCoins: spent.map((c) => c.ref),
+      takeable: !expired && spent.length === 0 && networkMatches,
       // From the transaction's validity end when it has one: the offer's own
       // figure is the sender's claim.
       expiresAt: new Date(expiry.expiresAtMs).toISOString(),
       validUntilSlot: expiry.validUntilSlot ?? null,
-      safeToSign: !expired && networkMatches && iAmTaker && offer.makerSigned
+      safeToSign: !expired && spent.length === 0 && networkMatches && iAmTaker && offer.makerSigned
         && warnings.every((w) => !w.startsWith('MISREPRESENTED')),
       warnings,
     });
@@ -351,6 +364,7 @@ async function sign(args: Args): Promise<void> {
   const theirUtxos = await ctx.provider.fetchAddressUTxOs(offer.maker.address);
   const effect = await netEffectFor(offer.tx, ctx.payment, [...myUtxos, ...theirUtxos]);
   assertClaimsMatch(offer, effect);
+  assertCoinsUnspent(offer, [...myUtxos, ...theirUtxos]);
 
   if (!hasFlag(args, 'yes')) {
     throw usageError(
@@ -391,6 +405,9 @@ async function submit(args: Args): Promise<void> {
     throw new AdaError('offer_expired', 'this offer has expired', EXIT_CHAIN_REJECTED,
       'the chain will refuse it — ask for a fresh offer');
   }
+  const parties = await Promise.all([offer.maker.address, offer.taker.address]
+    .map((address) => ctx.provider.fetchAddressUTxOs(address)));
+  assertCoinsUnspent(offer, parties.flat());
 
   let txHash: string;
   try {
@@ -432,6 +449,16 @@ export function parseOfferExpiry(raw: string | undefined): number {
       'use a shorter --expires-in, such as 1d');
   }
   return seconds;
+}
+
+/** Refuses an offer whose transaction spends a coin that is already spent. */
+function assertCoinsUnspent(offer: SwapOffer, unspent: Utxo[]): void {
+  const spent = spentCoins(offer.tx, unspent);
+  if (spent.length === 0) return;
+  throw new AdaError('offer_coins_spent',
+    `${spent.length === 1 ? 'a coin' : `${spent.length} coins`} this offer spends ${spent.length === 1 ? 'has' : 'have'} been spent since it was built: ${spent.map((c) => c.ref).join(', ')}`,
+    EXIT_CHAIN_REJECTED,
+    'the chain will refuse it — ask the maker for a fresh offer');
 }
 
 interface OfferExpiry {

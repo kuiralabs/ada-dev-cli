@@ -438,7 +438,10 @@ export const COMMANDS: CommandDoc[] = [
       + '`inspect` is the safety-critical step and stays separate from `sign`: a received offer is '
       + 'untrusted input, and everything reported is derived from the transaction itself rather than '
       + 'from the offer\'s description. An offer whose description disagrees with its transaction is '
-      + 'reported as misrepresented and refused.',
+      + 'reported as misrepresented and refused.\n\n'
+      + 'An offer whose coins either party has spent since it was built can never be taken, since the '
+      + 'chain refuses the whole transaction: `inspect` lists them in `spentCoins` and reports '
+      + '`takeable: false`, and `sign` and `submit` refuse it.',
     flags: [
       { flag: '--with <addr>', description: 'the counterparty (build)' },
       { flag: '--offer <blob>', description: 'the offer, when not passed as a positional argument' },
