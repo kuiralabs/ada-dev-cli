@@ -9,12 +9,12 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { writeFileAtomic } from './atomic-write.ts';
-import { CONFIG_DIR_NAME, CONFIG_FILE_NAME, DEVNET_DEFAULTS } from './constants.ts';
-import { usageError } from './errors.ts';
+import { API_V1, CONFIG_DIR_NAME, CONFIG_FILE_NAME, DEVNET_DEFAULTS, KOIOS_HOST_SUFFIX, KOIOS_SENTINEL_PREFIX, PUBLIC_NETWORKS } from './constants.ts';
+import { configError, usageError } from './errors.ts';
 
-export type NetworkName = 'devnet' | 'preprod' | 'preview' | 'mainnet';
+export type NetworkName = 'devnet' | 'preprod' | 'preview' | 'dijkstra' | 'musashi' | 'mainnet';
 
-export const NETWORK_NAMES: readonly NetworkName[] = ['devnet', 'preprod', 'preview', 'mainnet'];
+export const NETWORK_NAMES: readonly NetworkName[] = ['devnet', 'preprod', 'preview', 'dijkstra', 'musashi', 'mainnet'];
 
 export interface AdaConfig {
   network: NetworkName;
@@ -139,10 +139,37 @@ export function resolveNetwork(config: AdaConfig, override?: string): ResolvedNe
   // reading a testnet balance takes no signup. An explicit apiUrl overrides it.
   return {
     name,
-    apiUrl: configured.apiUrl ? stripTrailingSlash(configured.apiUrl) : `koios:${name}`,
+    apiUrl: configured.apiUrl ? stripTrailingSlash(configured.apiUrl) : `${KOIOS_SENTINEL_PREFIX}${name}`,
     adminUrl: configured.adminUrl ? stripTrailingSlash(configured.adminUrl) : undefined,
     isLocal: false,
   };
+}
+
+/** Whether the run uses an address the user configured, rather than the built-in default. */
+export function isConfigured(network: ResolvedNetwork): boolean {
+  return !network.apiUrl.startsWith(KOIOS_SENTINEL_PREFIX);
+}
+
+/**
+ * The public Koios network that serves `name`. A network none serves (MusashiNet)
+ * is refused here, naming how to configure one, rather than read from another
+ * network's Koios and answered with that network's chain.
+ */
+export function publicKoios(name: NetworkName): string {
+  const known = name === 'devnet' ? undefined : PUBLIC_NETWORKS[name];
+  if (known === undefined || !('koios' in known)) {
+    throw configError(
+      `no public chain service serves ${name}`,
+      `configure a Koios-compatible one: ada config set endpoints.${name}.apiUrl https://host${API_V1}`,
+    );
+  }
+  return known.koios;
+}
+
+/** The Koios base URL a public network is read through: the configured one, else its public Koios. */
+export function koiosBaseUrl(network: ResolvedNetwork): string {
+  if (isConfigured(network)) return network.apiUrl;
+  return `https://${publicKoios(network.name)}${KOIOS_HOST_SUFFIX}${API_V1}`;
 }
 
 const stripTrailingSlash = (url: string) => url.replace(/\/+$/, '');

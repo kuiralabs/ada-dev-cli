@@ -70,8 +70,10 @@ Never pass a boolean flag a value. `--json` and `--help` take none; `ada localne
   different roles. They are not interchangeable.
 - **Networks**: `devnet` is the local chain and the default — one block per second, funded test
   addresses, disposable. `preprod` and `preview` are public testnets and **work with no setup and no
-  API key**; pass `--network preprod` to any read command. `mainnet` is real money, and wallet
-  operations on it are refused.
+  API key**; pass `--network preprod` to any read command. `dijkstra` and `musashi` are public
+  testnets already in Cardano's next era (Dijkstra; Leios on MusashiNet): `dijkstra` works with no
+  setup, `musashi` needs a chain-service address (`endpoints.musashi.apiUrl`). `mainnet` is real money,
+  and wallet operations on it are refused.
 
 ## Intent routing
 

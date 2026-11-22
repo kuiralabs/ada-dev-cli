@@ -6,7 +6,7 @@
 
 import { MeshWallet, YaciProvider, BlockfrostProvider, KoiosProvider, MeshTxBuilder } from '@meshsdk/core';
 import type { OfflineEvaluatorScalus } from '@meshsdk/core-cst';
-import type { NetworkName, ResolvedNetwork } from './cli-config.ts';
+import { isConfigured, koiosBaseUrl, publicKoios, type NetworkName, type ResolvedNetwork } from './cli-config.ts';
 import { configError, networkError, AdaError } from './errors.ts';
 import { EXIT_INTERNAL } from './exit-codes.ts';
 import { assertNotMainnet, unsealWallet, type StoredWallet } from './wallet-store.ts';
@@ -31,8 +31,13 @@ export function meshNetworkName(network: NetworkName): 'mainnet' | 'preprod' | '
     case 'preprod': return 'preprod';
     case 'preview': return 'preview';
     // A local devnet is its own chain with its own magic; 'testnet' is the closest
-    // cost-model set and is what the devkit's own tooling assumes.
-    case 'devnet': return 'testnet';
+    // cost-model set and is what the devkit's own tooling assumes. The networks
+    // MeshJS has no name for are the same: their cost models are read from the
+    // chain itself (fetchCostModels), never taken from this name.
+    case 'devnet':
+    case 'dijkstra':
+    case 'musashi':
+      return 'testnet';
   }
 }
 
@@ -59,22 +64,38 @@ export function makeProvider(network: ResolvedNetwork): Provider {
     return new YaciProvider(`${network.apiUrl}/api/v1/`, network.adminUrl);
   }
 
+  // A configured address is honoured on every network: it is how a network no
+  // public Koios serves is reached, and how anyone points this tool at their own.
+  // It is a Koios-compatible service; a token, if it needs one, comes from the
+  // environment, never from the config or an argument.
+  if (isConfigured(network)) return configuredKoios(network.apiUrl, process.env.ADA_KOIOS_TOKEN);
+
+  // Blockfrost serves only the networks it has keys for: mainnet, preprod, preview.
   const blockfrostKey = process.env.ADA_BLOCKFROST_KEY;
-  if (blockfrostKey) return new BlockfrostProvider(blockfrostKey);
+  if (blockfrostKey && BLOCKFROST_NETWORKS.includes(network.name)) return new BlockfrostProvider(blockfrostKey);
 
   // The network-name form is the one that works anonymously. Passing a base URL
-  // instead makes the provider send an empty auth header, which Koios rejects with
-  // 403 — a confusing failure for something that needs no credentials at all.
-  return new KoiosProvider(koiosNetwork(network.name));
+  // instead makes the provider send an empty auth header, which public Koios rejects
+  // with 403 — a confusing failure for something that needs no credentials at all.
+  // MeshJS types its names as the Koios networks it knew of; it builds the address
+  // as https://<name>.koios.rest for any name, which is how DijkstraNet's is reached.
+  return new KoiosProvider(publicKoios(network.name) as ConstructorParameters<typeof KoiosProvider>[0]);
 }
 
-/** Koios names its networks the same way we do, except mainnet is 'api'. */
-function koiosNetwork(name: NetworkName): 'api' | 'preprod' | 'preview' {
-  switch (name) {
-    case 'mainnet': return 'api';
-    case 'preview': return 'preview';
-    default: return 'preprod';
-  }
+const BLOCKFROST_NETWORKS: readonly NetworkName[] = ['mainnet', 'preprod', 'preview'];
+
+/**
+ * A Koios at a configured address. MeshJS's address form always sends
+ * `Authorization: Bearer <token>`, which is `Bearer undefined` without one, and
+ * Koios refuses that with 403 where it answers no header at all (checked on
+ * DijkstraNet's Koios, 22 Nov 2026). So the header carries the token, or goes.
+ */
+export function configuredKoios(baseUrl: string, token: string | undefined): KoiosProvider {
+  const provider = new KoiosProvider(baseUrl);
+  const headers = (provider as unknown as { _axiosInstance: { defaults: { headers: Record<string, unknown> } } })._axiosInstance.defaults.headers;
+  if (token) headers.Authorization = `Bearer ${token}`;
+  else delete headers.Authorization;
+  return provider;
 }
 
 /** Which provider answered, for reporting. */
@@ -181,7 +202,7 @@ export interface CostModelResult {
 export async function fetchCostModels(network: ResolvedNetwork): Promise<CostModelResult> {
   const url = network.isLocal
     ? `${network.apiUrl}/api/v1/epochs/latest/parameters`
-    : `https://${koiosNetwork(network.name)}.koios.rest/api/v1/epoch_params`;
+    : `${koiosBaseUrl(network)}/epoch_params`;
 
   let params: Record<string, unknown>;
   try {

@@ -91,12 +91,14 @@ and it is **off by default**. A devnet without it looks perfectly healthy and an
 
 **Made by:** the Koios community — a federated set of independently operated Cardano API instances.
 
-**What it is:** a free, community-run query API. It is the default for `preprod`, `preview` and
-mainnet reads, which is why **those networks work with no signup and no API key.** Requiring an
+**What it is:** a free, community-run query API. It is the default for `preprod`, `preview`,
+`dijkstra` and mainnet reads, which is why **those networks work with no signup and no API key.** Requiring an
 account before someone can read a testnet balance is friction with no upside, and it is avoidable.
 
-Two things to know if you use the library directly: its provider must be constructed from a network
-*name*, not a base URL (the URL form sends an empty auth header and gets a 403), and it is **not**
+Two things to know if you use the library directly: its provider is built from a network *name* for
+the public instances, because its base-URL form always sends an `Authorization` header (`Bearer
+undefined` without a token), which public Koios refuses with 403; this tool uses the base-URL form only
+for an address you configure, and sends that header only with `ADA_KOIOS_TOKEN`. And it is **not**
 Blockfrost-shaped — it answers `tip` with an array and has no `blocks/latest`.
 
 ### Blockfrost — the shape everyone copied, and the opt-in

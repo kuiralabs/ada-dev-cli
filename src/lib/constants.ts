@@ -33,6 +33,34 @@ export const DEVNET_DEFAULTS = {
   ogmiosUrl: 'ws://localhost:1337',
 } as const;
 
+/** What a public network resolves to while no address is configured: `koios:<name>`, a name, not a URL. */
+export const KOIOS_SENTINEL_PREFIX = 'koios:';
+/** Koios, the free community Cardano API: each network it serves lives on its own host, `https://<name>.koios.rest`. */
+export const KOIOS_HOST_SUFFIX = '.koios.rest';
+/** Paths on a Koios base URL (which already ends in its API version). */
+export const KOIOS_ENDPOINTS = {
+  genesis: '/genesis',
+} as const;
+
+/**
+ * Cardano's public networks, beyond what MeshJS knows by name.
+ *
+ * `koios` is the Koios network that serves it by default; absent means no public
+ * Koios serves it, so its chain-service address must be configured. `magic` is the
+ * network magic. A faucet is listed only where the network publishes one.
+ *
+ * DijkstraNet and MusashiNet already run Cardano's next era (Dijkstra, protocol
+ * 12); MusashiNet runs Leios on it, and is respun every couple of weeks, so its
+ * timing is always read from the chain, never kept here.
+ */
+export const PUBLIC_NETWORKS = {
+  preprod: { koios: 'preprod', magic: 1 },
+  preview: { koios: 'preview', magic: 2 },
+  mainnet: { koios: 'api', magic: 764824073 },
+  dijkstra: { koios: 'dijkstra', magic: 6, faucetUrl: 'https://faucet.dijkstra.play.dev.cardano.org' },
+  musashi: { magic: 164, faucetUrl: 'https://faucet.leios.play.dev.cardano.org' },
+} as const satisfies Record<string, { koios?: string; magic: number; faucetUrl?: string }>;
+
 export const CONFIG_DIR_NAME = '.ada';
 export const CONFIG_FILE_NAME = 'config.json';
 

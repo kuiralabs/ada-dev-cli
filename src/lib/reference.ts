@@ -52,7 +52,7 @@ export const GLOBAL_FLAGS: FlagDoc[] = [
  * disagree about whether a flag exists.
  */
 export const SHARED_FLAGS: FlagDoc[] = [
-  { flag: '--network <name>', description: 'devnet, preprod or preview — overrides the configured default for this run' },
+  { flag: '--network <name>', description: 'devnet, preprod, preview, dijkstra or musashi — overrides the configured default for this run' },
   { flag: '--wallet <name>', description: 'act on a named wallet instead of the active one' },
   { flag: '--yes', description: 'build *and submit*; without it the command stops at a dry run' },
 ];

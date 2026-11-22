@@ -16,7 +16,8 @@
 // against the chain's own tip before it is trusted.
 
 import { SLOT_CONFIG_NETWORK, slotToBeginUnixTime } from '@meshsdk/common';
-import type { NetworkName, ResolvedNetwork } from './cli-config.ts';
+import { koiosBaseUrl, type NetworkName, type ResolvedNetwork } from './cli-config.ts';
+import { KOIOS_ENDPOINTS } from './constants.ts';
 
 export interface SlotConfig {
   /** POSIX milliseconds at `zeroSlot`. */
@@ -48,6 +49,9 @@ const DRIFT_TOLERANCE_SECONDS = 30;
 const meshName = (n: NetworkName): 'mainnet' | 'preprod' | 'preview' | 'testnet' =>
   n === 'mainnet' ? 'mainnet' : n === 'preprod' ? 'preprod' : n === 'preview' ? 'preview' : 'testnet';
 
+/** Public networks MeshJS has no built-in values for: their timing is read from their own genesis. */
+const FROM_KOIOS_GENESIS: readonly NetworkName[] = ['dijkstra', 'musashi'];
+
 /**
  * The slot config for a chain, derived and then verified.
  *
@@ -63,7 +67,9 @@ export async function resolveSlotConfig(
 ): Promise<SlotConfigResult> {
   const derived = network.isLocal && network.adminUrl
     ? await fromGenesis(network.adminUrl)
-    : undefined;
+    : FROM_KOIOS_GENESIS.includes(network.name)
+      ? await fromKoiosGenesis(koiosBaseUrl(network))
+      : undefined;
 
   const config = derived ?? { ...SLOT_CONFIG_NETWORK[meshName(network.name)] };
   const source: SlotConfigResult['source'] = derived ? 'genesis' : 'built-in';
@@ -102,6 +108,29 @@ async function fromGenesis(adminUrl: string): Promise<SlotConfig | undefined> {
   } catch {
     // No genesis means the built-in is used, and the verification below will say
     // whether that was good enough.
+    return undefined;
+  }
+}
+
+/**
+ * Read a public network's genesis from its Koios: when it started (seconds) and
+ * how long a slot is (seconds, as text). MusashiNet is respun every couple of
+ * weeks, so these can never be kept in a table.
+ */
+export async function fromKoiosGenesis(baseUrl: string): Promise<SlotConfig | undefined> {
+  try {
+    const res = await fetch(`${baseUrl}${KOIOS_ENDPOINTS.genesis}`, { signal: AbortSignal.timeout(8_000) });
+    if (!res.ok) return undefined;
+    const body = await res.json() as { systemstart?: number | string; slotlength?: number | string }[];
+    const g = Array.isArray(body) ? body[0] : undefined;
+    const start = Number(g?.systemstart);
+    const slotSeconds = Number(g?.slotlength);
+    if (!Number.isFinite(start) || start <= 0 || !Number.isFinite(slotSeconds) || slotSeconds <= 0) return undefined;
+    // Slot zero is the genesis, as on a devnet: these networks started in the
+    // Shelley-era ledger, with no Byron era before them to offset against.
+    return { zeroTime: start * 1000, zeroSlot: 0, slotLength: slotSeconds * 1000 };
+  } catch {
+    // No genesis means MeshJS's testnet values, and the tip check says they are wrong.
     return undefined;
   }
 }

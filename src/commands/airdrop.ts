@@ -11,6 +11,7 @@ import { usageError, networkError, configError } from '../lib/errors.ts';
 import { loadConfig, resolveNetwork } from '../lib/cli-config.ts';
 import { openActive, openNetwork } from '../lib/active-wallet.ts';
 import { faucetOf } from '../lib/mesh.ts';
+import { PUBLIC_NETWORKS } from '../lib/constants.ts';
 import { adaToLovelace, lovelaceToAda, formatAda } from '../lib/amount.ts';
 import { ok, fields, emphasis } from '../ui/format.ts';
 
@@ -31,9 +32,13 @@ export default async function airdrop(args: Args): Promise<void> {
   // public network no matter how well configured it is.
   const requested = resolveNetwork(loadConfig(), flagValue(args, 'network'));
   if (!requested.isLocal) {
+    const published = requested.name === 'devnet' ? undefined : PUBLIC_NETWORKS[requested.name];
+    const faucetUrl = published !== undefined && 'faucetUrl' in published ? published.faucetUrl : undefined;
     throw configError(
-      `${requested.name} has no faucet`,
-      'airdrop only works on the local devnet — a public network will not give you free ADA',
+      `${requested.name} has no faucet this tool can call`,
+      faucetUrl === undefined
+        ? 'airdrop only works on the local devnet — a public network will not give you free ADA'
+        : `airdrop only works on the local devnet; ${requested.name}'s own faucet is at ${faucetUrl}`,
     );
   }
 

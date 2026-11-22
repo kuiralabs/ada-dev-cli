@@ -59,7 +59,7 @@ export interface ToolDef {
 
 const NETWORK = {
   type: 'string',
-  enum: ['devnet', 'preprod', 'preview'],
+  enum: ['devnet', 'preprod', 'preview', 'dijkstra', 'musashi'],
   description: 'Override the configured network for this call. Omit to use the active one.',
 };
 

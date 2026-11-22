@@ -3,7 +3,8 @@
 A Cardano development CLI. Run a local devnet, fund a wallet, check balances, transfer ADA and
 native assets, and settle two-party atomic swaps — all from the terminal.
 
-It is a developer instrument, not a consumer wallet: it works on devnet, preview and preprod, and
+It is a developer instrument, not a consumer wallet: it works on devnet, preview and preprod, on the
+next-era testnets DijkstraNet and MusashiNet, and
 **refuses mainnet outright**.
 
 Built for two audiences: **developers** starting a Cardano project who want a funded wallet on a
@@ -137,9 +138,16 @@ ada contract unlock --tx-in <ref> --redeemer '{"alternative":0,"fields":[]}' \
 `--mint <name>:<qty>` builds a spend and a mint in one transaction, for validators that release
 funds only when a token is issued alongside.
 
-**Public testnets need no setup.** `--network preprod` or `--network preview` works on any read
-command with no account and no API key, via the free community API. Set `ADA_BLOCKFROST_KEY` if you
-prefer Blockfrost or want higher rate limits.
+**Public testnets need no setup.** `--network preprod`, `--network preview` or `--network dijkstra`
+works on any read command with no account and no API key, via the free community API. Set
+`ADA_BLOCKFROST_KEY` if you prefer Blockfrost or want higher rate limits (preprod and preview only).
+
+**Cardano's next era.** `dijkstra` (DijkstraNet, network magic 6) and `musashi` (MusashiNet, magic
+164, which runs Leios) already run the Dijkstra era. Their timing is read from each network's own
+genesis, since MusashiNet is respun every couple of weeks. MusashiNet has no public chain service, so
+point the tool at a Koios-compatible one: `ada config set endpoints.musashi.apiUrl https://host/api/v1`.
+A configured address is used on any network; if it needs a token, set `ADA_KOIOS_TOKEN`. Neither
+network has a faucet this tool can call: `ada airdrop` names each network's own.
 
 **Unknown flags are an error.** A flag a command does not implement stops it rather
 than being ignored, and the message names the closest one that exists. This
