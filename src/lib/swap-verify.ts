@@ -127,6 +127,29 @@ export async function netEffectFor(
  * Returns the discrepancies rather than throwing, so `inspect` can show every
  * problem at once while `sign` refuses on any.
  */
+/**
+ * The last slot the offer's transaction is valid in, read from the transaction
+ * itself: the chain refuses it after this, whatever the offer's description
+ * says. Undefined when the transaction carries no end, which an offer built
+ * before the end was set does not; such an offer stays signable on chain until
+ * one of its coins is spent.
+ */
+export function validUntilSlot(txHex: string): number | undefined {
+  let ttl;
+  try {
+    ttl = cst.deserializeTx(txHex).body().ttl();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new AdaError(
+      'offer_unreadable',
+      `the offer's transaction could not be decoded: ${message}`,
+      EXIT_CHAIN_REJECTED,
+      'do not sign an offer whose transaction cannot be read',
+    );
+  }
+  return ttl === undefined ? undefined : Number(ttl);
+}
+
 export function claimMismatches(offer: SwapOffer, takerEffect: NetEffect): string[] {
   const problems: string[] = [];
 

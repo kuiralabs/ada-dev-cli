@@ -164,6 +164,8 @@ offer blob. The taker then:
 addressed to a different wallet, or misrepresented. Those refusals are a backstop, not a substitute
 for inspecting.
 
+The maker chooses how long an offer stays open with `--expires-in` (`90s`, `30m`, `2h`, `1d`; 15 minutes when not given, a week at most). It is the transaction's own validity end, so the chain refuses the offer after it, whichever tool signs or sends it. `inspect` reads the expiry from the transaction (`validUntilSlot`, `expiresAt`), not from the offer's description, and warns about an offer whose transaction carries no end.
+
 Over MCP the same flow is enforced: `ada_swap_inspect` is read-only and free to call, while
 `ada_swap_build`, `ada_swap_sign` and `ada_swap_submit` each return a token you must confirm.
 

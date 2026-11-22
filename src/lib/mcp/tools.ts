@@ -451,6 +451,7 @@ export const TOOLS: ToolDef[] = [
         counterparty: { type: 'string', description: 'Their bech32 address.' },
         give: { type: 'string', description: 'What you give: "10ADA" or "<unit>:<qty>", comma-separated.' },
         want: { type: 'string', description: 'What you want back, same format.' },
+        expiresIn: { type: 'string', description: 'How long the offer stays open: 90s, 30m, 2h, 1d. 15m when not given, a week at most. The chain refuses it after this.' },
         wallet: { type: 'string' }, network: NETWORK,
       },
       required: ['counterparty', 'give', 'want'],
@@ -459,6 +460,8 @@ export const TOOLS: ToolDef[] = [
     toArgv: (i) => {
       const argv = ['build', '--with', String(i.counterparty), '--give', String(i.give),
         '--want', String(i.want), '--yes'];
+      const expiresIn = str(i.expiresIn);
+      if (expiresIn) argv.push('--expires-in', expiresIn);
       const w = str(i.wallet);
       return withNetwork(i, w ? [...argv, '--wallet', w] : argv);
     },

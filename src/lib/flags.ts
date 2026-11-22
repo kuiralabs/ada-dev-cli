@@ -74,7 +74,7 @@ const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
   params: [],
   slot: [],
   status: [],
-  swap: ['give', 'offer', 'want', 'with', 'yes'],
+  swap: ['expires-in', 'give', 'offer', 'want', 'with', 'yes'],
   tip: [],
   tx: ['wait'],
   transfer: ['lovelace', 'yes'],

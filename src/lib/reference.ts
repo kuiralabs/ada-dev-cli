@@ -444,6 +444,7 @@ export const COMMANDS: CommandDoc[] = [
       { flag: '--offer <blob>', description: 'the offer, when not passed as a positional argument' },
       { flag: '--give <spec>', description: 'what you give: "10ADA" or "<unit>:<qty>", comma-separated' },
       { flag: '--want <spec>', description: 'what you want back, same format' },
+      { flag: '--expires-in <duration>', description: 'how long the offer stays open (build): 90s, 30m, 2h, 1d; 15m when not given, a week at most. It is the transaction\'s own validity end, so the chain refuses the offer after it, whichever tool signs it' },
     ],
     examples: [
       'ada swap build --with addr_test1... --give <unit>:20 --want 50ADA --yes',

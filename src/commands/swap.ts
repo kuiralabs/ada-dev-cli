@@ -24,23 +24,29 @@ import { writeJson } from '../lib/json-output.ts';
 import { usageError, AdaError } from '../lib/errors.ts';
 import { EXIT_CHAIN_REJECTED } from '../lib/exit-codes.ts';
 import { openActive } from '../lib/active-wallet.ts';
-import { makeTxBuilder, meshNetworkName, withoutCostModelNoise } from '../lib/mesh.ts';
+import { makeTxBuilder, meshNetworkName, withoutCostModelNoise, fetchTip } from '../lib/mesh.ts';
+import { parseDuration } from '../lib/validity.ts';
+import { resolveSlotConfig, slotToMs } from '../lib/slot-config.ts';
 import { noUtxosError, translateBuildFailure, assertMeetsMinValue, withMinValue, assertRecipient } from '../lib/tx-common.ts';
 import { adaToLovelace, lovelaceToAda, formatAda, LOVELACE_UNIT } from '../lib/amount.ts';
 import {
   encodeOffer, decodeOffer, isExpired, OFFER_VERSION,
   type SwapOffer,
 } from '../lib/swap-offer.ts';
-import { netEffectFor, claimMismatches, assertClaimsMatch } from '../lib/swap-verify.ts';
+import { netEffectFor, claimMismatches, assertClaimsMatch, validUntilSlot } from '../lib/swap-verify.ts';
 import { fields, heading, ok, warn, emphasis } from '../ui/format.ts';
 import { dim } from '../ui/colors.ts';
 
 const SUBCOMMANDS = ['build', 'inspect', 'sign', 'submit'] as const;
 type Subcommand = (typeof SUBCOMMANDS)[number];
 
-/** How long an offer stays signable. Long enough to have a conversation, short
- *  enough that the chain state it was built against has not moved on. */
-const OFFER_TTL_SECONDS = 15 * 60;
+/** How long an offer stays signable unless the maker says otherwise. Long
+ *  enough to have a conversation, short enough that the chain state it was
+ *  built against has not moved on. */
+const DEFAULT_OFFER_EXPIRY = '15m';
+/** The longest an offer may stay open. Its coins can be spent meanwhile, which
+ *  inspect reports, but a week-old commitment is rarely still meant. */
+const MAX_OFFER_EXPIRY_SECONDS = 7 * 86_400;
 
 type Asset = { unit: string; quantity: string };
 type Utxo = Awaited<ReturnType<Awaited<ReturnType<typeof openActive>>['wallet']['getUtxos']>>[number];
@@ -79,6 +85,7 @@ async function build(args: Args): Promise<void> {
 
   const gives = parseAssetSpec(giveSpec);
   const wants = parseAssetSpec(wantSpec);
+  const expirySeconds = parseOfferExpiry(flagValue(args, 'expires-in'));
   const ctx = await openActive(args, flagValue(args, 'wallet'));
   assertRecipient(counterparty, { network: ctx.network.name, what: 'not a counterparty address' });
 
@@ -103,6 +110,17 @@ async function build(args: Args): Promise<void> {
 
   const params = await ctx.provider.fetchProtocolParameters();
 
+  // The expiry is the transaction's own validity end, so the chain refuses the
+  // offer after it, whichever tool signs it. Counted from the chain's tip, not
+  // this machine's clock, which the chain may disagree with.
+  const tip = await fetchTip(ctx.provider);
+  if (tip.slot === null) {
+    throw new AdaError('tip_unavailable', 'the chain service did not say its current slot',
+      EXIT_CHAIN_REJECTED, 'an offer\'s expiry is counted from it — try again in a moment');
+  }
+  const timing = await resolveSlotConfig(ctx.network, { slot: tip.slot, time: tip.time });
+  const endSlot = tip.slot + Math.ceil((expirySeconds * 1000) / timing.config.slotLength);
+
   // Every output must carry ADA, so an asset-only side is topped up to the floor.
   // The top-up comes out of the giver's pocket, so it is surfaced rather than
   // folded in silently — offering "20 Silk" really offers 20 Silk plus about an ADA.
@@ -124,6 +142,7 @@ async function build(args: Args): Promise<void> {
     .txOut(ctx.payment, toMaker.amount)       // what the maker receives
     .txOut(counterparty, theirChange.amount)  // the taker's leftover, returned
     .changeAddress(ctx.payment)          // the maker's leftover, and the fee
+    .invalidHereafter(endSlot)           // the chain refuses it from this slot on
     .setNetwork(meshNetworkName(ctx.network.name));
 
   let unsignedTx: string;
@@ -167,7 +186,11 @@ async function build(args: Args): Promise<void> {
     taker: { address: counterparty, gives: toMaker.amount },
     makerSigned: true,
     createdAt: now,
-    expiresAt: now + OFFER_TTL_SECONDS,
+    // When the chain stops accepting it, by the network's own timing when that
+    // agrees with the tip, else by this machine's clock.
+    expiresAt: timing.verified
+      ? Math.floor(slotToMs(endSlot, timing.config) / 1000)
+      : now + expirySeconds,
   };
   const encoded = encodeOffer(offer);
   const fee = builder.getActualFee();
@@ -180,6 +203,7 @@ async function build(args: Args): Promise<void> {
       adaAttachedToYourSide: toTaker.adaAttached.toString(),
       feeLovelace: fee.toString(), feeAda: lovelaceToAda(fee),
       expiresAt: new Date(offer.expiresAt * 1000).toISOString(),
+      validUntilSlot: endSlot,
       next: 'send the offer to the counterparty — they run `ada swap inspect`, then `ada swap sign`',
     });
     return;
@@ -212,7 +236,8 @@ async function inspect(args: Args): Promise<void> {
   const offer = decodeOffer(requireOfferArg(args));
   const ctx = await openActive(args, flagValue(args, 'wallet'));
 
-  const expired = isExpired(offer);
+  const expiry = await offerExpiry(offer, ctx);
+  const expired = expiry.expired;
   const iAmTaker = offer.taker.address === ctx.payment;
   const iAmMaker = offer.maker.address === ctx.payment;
   const networkMatches = offer.network === ctx.network.name;
@@ -221,6 +246,9 @@ async function inspect(args: Args): Promise<void> {
   // inspect always answers instead of failing at the first problem.
   const warnings: string[] = [];
   if (expired) warnings.push('this offer has expired and can no longer be signed');
+  if (expiry.validUntilSlot === undefined) {
+    warnings.push('its transaction carries no end, so the chain accepts it until one of its coins is spent');
+  }
   if (!networkMatches) warnings.push(`built for ${offer.network}, but you are on ${ctx.network.name}`);
   if (!iAmTaker && !iAmMaker) warnings.push('neither side of this offer is your active wallet');
   if (!offer.makerSigned) warnings.push('the maker has not signed — do not sign an unsigned offer');
@@ -257,7 +285,10 @@ async function inspect(args: Args): Promise<void> {
       takerAddress: offer.taker.address,
       makerSigned: offer.makerSigned,
       expired,
-      expiresAt: new Date(offer.expiresAt * 1000).toISOString(),
+      // From the transaction's validity end when it has one: the offer's own
+      // figure is the sender's claim.
+      expiresAt: new Date(expiry.expiresAtMs).toISOString(),
+      validUntilSlot: expiry.validUntilSlot ?? null,
       safeToSign: !expired && networkMatches && iAmTaker && offer.makerSigned
         && warnings.every((w) => !w.startsWith('MISREPRESENTED')),
       warnings,
@@ -272,7 +303,7 @@ async function inspect(args: Args): Promise<void> {
     ['you give', youGive.length ? describe(youGive) : dim('nothing')],
     ['you receive', youGet.length ? describe(youGet) : dim('nothing')],
     ['maker signed', offer.makerSigned ? 'yes' : 'NO'],
-    ['expires', expired ? 'EXPIRED' : new Date(offer.expiresAt * 1000).toLocaleTimeString()],
+    ['expires', expired ? 'EXPIRED' : new Date(expiry.expiresAtMs).toLocaleString()],
   ]) + '\n');
 
   if (warnings.length > 0) {
@@ -292,7 +323,7 @@ async function sign(args: Args): Promise<void> {
 
   // Each of these is an adversarial case. They are refused rather than warned
   // about, because by this point a signature is about to exist.
-  if (isExpired(offer)) {
+  if ((await offerExpiry(offer, ctx)).expired) {
     throw new AdaError('offer_expired', 'this offer has expired', EXIT_CHAIN_REJECTED,
       'ask the maker for a fresh one — the chain state it was built against has moved');
   }
@@ -356,7 +387,7 @@ async function submit(args: Args): Promise<void> {
   const offer = decodeOffer(requireOfferArg(args));
   const ctx = await openActive(args, flagValue(args, 'wallet'));
 
-  if (isExpired(offer)) {
+  if ((await offerExpiry(offer, ctx)).expired) {
     throw new AdaError('offer_expired', 'this offer has expired', EXIT_CHAIN_REJECTED,
       'the chain will refuse it — ask for a fresh offer');
   }
@@ -389,6 +420,50 @@ async function submit(args: Args): Promise<void> {
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────
+
+/** `--expires-in`, in seconds: a duration up to a week, 15 minutes when not given. */
+export function parseOfferExpiry(raw: string | undefined): number {
+  const seconds = parseDuration(raw ?? DEFAULT_OFFER_EXPIRY);
+  if (seconds <= 0) {
+    throw usageError('an offer that expires at once can never be taken', 'use a duration such as 30m or 2h');
+  }
+  if (seconds > MAX_OFFER_EXPIRY_SECONDS) {
+    throw usageError(`an offer stays open for at most ${MAX_OFFER_EXPIRY_SECONDS / 86_400} days`,
+      'use a shorter --expires-in, such as 1d');
+  }
+  return seconds;
+}
+
+interface OfferExpiry {
+  expired: boolean;
+  expiresAtMs: number;
+  /** The transaction's own validity end; undefined when it has none. */
+  validUntilSlot?: number;
+}
+
+/**
+ * Whether the chain still accepts this offer, from its transaction's validity
+ * end against the chain's tip: the offer's own expiry is the sender's claim. An
+ * offer whose transaction has no end falls back to that claim.
+ */
+async function offerExpiry(offer: SwapOffer, ctx: Awaited<ReturnType<typeof openActive>>): Promise<OfferExpiry> {
+  const endSlot = validUntilSlot(offer.tx);
+  if (endSlot === undefined) {
+    return { expired: isExpired(offer), expiresAtMs: offer.expiresAt * 1000 };
+  }
+  const tip = await fetchTip(ctx.provider);
+  if (tip.slot === null) {
+    throw new AdaError('tip_unavailable', 'the chain service did not say its current slot',
+      EXIT_CHAIN_REJECTED, 'whether the offer has expired is read from it — try again in a moment');
+  }
+  const timing = await resolveSlotConfig(ctx.network, { slot: tip.slot, time: tip.time });
+  // Valid while the chain's slot is below the end; the end slot itself is too late.
+  const expired = tip.slot >= endSlot;
+  const expiresAtMs = timing.verified
+    ? slotToMs(endSlot, timing.config)
+    : Date.now() + (endSlot - tip.slot) * timing.config.slotLength;
+  return { expired, expiresAtMs, validUntilSlot: endSlot };
+}
 
 function requireOfferArg(args: Args): string {
   const offer = args.positionals[1] ?? flagValue(args, 'offer');
