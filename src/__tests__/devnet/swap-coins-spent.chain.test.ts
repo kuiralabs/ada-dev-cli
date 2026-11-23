@@ -35,6 +35,9 @@ describe(`an offer whose coins are spent, against a live chain (${NETWORK})`, ()
     expect(signed.code ?? 'ok', signed.message ?? '').toBe('ok');
     const sent = ada(['swap', 'submit', signed.offer]);
     expect(sent.code ?? 'ok', sent.message ?? '').toBe('ok');
+    // An offer's id is the hash it settles under.
+    expect(sent.txHash).toBe(second.id);
+    expect(signed.id).toBe(second.id);
 
     // Wait until the chain no longer lists the coins the taken offer spent.
     let seen: Record<string, any> | undefined;

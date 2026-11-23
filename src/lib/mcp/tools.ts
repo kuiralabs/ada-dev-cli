@@ -513,6 +513,27 @@ export const TOOLS: ToolDef[] = [
     describeForConsent: () => 'Submit this swap to the chain. Once it confirms it cannot be undone.',
   },
   {
+    name: 'ada_swap_cancel',
+    description:
+      'Withdraw a swap offer you made: spends one of your coins in it back to you, so the chain refuses '
+      + 'the offer from anyone once that settles. An offer already dead (a coin spent, or past its '
+      + 'validity end) needs nothing sent. Costs a fee. Returns a pending token; get consent, then call '
+      + 'ada_confirm.',
+    annotations: { destructiveHint: true, openWorldHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: { offer: { type: 'string', description: 'The offer blob from ada_swap_build.' }, wallet: { type: 'string' }, network: NETWORK },
+      required: ['offer'],
+    },
+    command: 'swap',
+    toArgv: (i) => {
+      const argv = ['cancel', String(i.offer), '--yes'];
+      const w = str(i.wallet);
+      return withNetwork(i, w ? [...argv, '--wallet', w] : argv);
+    },
+    describeForConsent: () => 'Cancel this swap offer: one of your coins in it is spent back to you, for a small fee.',
+  },
+  {
     name: 'ada_localnet_reset',
     description:
       'Wipe the devnet chain back to genesis. Wallet keys survive; every balance does not. '

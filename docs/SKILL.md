@@ -168,6 +168,8 @@ The maker chooses how long an offer stays open with `--expires-in` (`90s`, `30m`
 
 An offer whose coins either party spent since it was built can never be taken: the chain refuses the whole transaction. `inspect` lists them in `spentCoins` and reports `takeable: false`, and `sign` and `submit` refuse it with `offer_coins_spent`. Ask the maker for a fresh offer.
 
+Each offer's `id` is its transaction's hash, which is also the hash it settles under once taken. The maker withdraws an offer with `ada swap cancel <offer> --yes`: it spends one of the maker's coins in the offer back to the maker, after which the chain refuses the offer from anyone. An offer already dead (a coin spent, or past its validity end) answers `cancelled: true` with `txHash: null` and sends nothing.
+
 Over MCP the same flow is enforced: `ada_swap_inspect` is read-only and free to call, while
 `ada_swap_build`, `ada_swap_sign` and `ada_swap_submit` each return a token you must confirm.
 

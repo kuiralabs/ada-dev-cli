@@ -27,7 +27,8 @@ import { openActive } from '../lib/active-wallet.ts';
 import { makeTxBuilder, meshNetworkName, withoutCostModelNoise, fetchTip } from '../lib/mesh.ts';
 import { parseDuration } from '../lib/validity.ts';
 import { resolveSlotConfig, slotToMs } from '../lib/slot-config.ts';
-import { noUtxosError, translateBuildFailure, assertMeetsMinValue, withMinValue, assertRecipient } from '../lib/tx-common.ts';
+import { noUtxosError, translateBuildFailure, assertMeetsMinValue, withMinValue, assertRecipient, signAndSubmit } from '../lib/tx-common.ts';
+import { resolveTxHash } from '@meshsdk/core';
 import { adaToLovelace, lovelaceToAda, formatAda, LOVELACE_UNIT } from '../lib/amount.ts';
 import {
   encodeOffer, decodeOffer, isExpired, OFFER_VERSION,
@@ -37,7 +38,7 @@ import { netEffectFor, claimMismatches, assertClaimsMatch, validUntilSlot, spent
 import { fields, heading, ok, warn, emphasis } from '../ui/format.ts';
 import { dim } from '../ui/colors.ts';
 
-const SUBCOMMANDS = ['build', 'inspect', 'sign', 'submit'] as const;
+const SUBCOMMANDS = ['build', 'inspect', 'sign', 'submit', 'cancel'] as const;
 type Subcommand = (typeof SUBCOMMANDS)[number];
 
 /** How long an offer stays signable unless the maker says otherwise. Long
@@ -62,6 +63,7 @@ export default async function swap(args: Args): Promise<void> {
     case 'inspect': return inspect(args);
     case 'sign': return sign(args);
     case 'submit': return submit(args);
+    case 'cancel': return cancel(args);
   }
 }
 
@@ -105,10 +107,21 @@ async function build(args: Args): Promise<void> {
     );
   }
 
-  const mine = selectFor(myUtxos, gives, 'you');
-  const theirs = selectFor(theirUtxos, wants, 'the counterparty');
-
   const params = await ctx.provider.fetchProtocolParameters();
+
+  // Every output must carry ADA, so an asset-only side is topped up to the floor.
+  // The top-up comes out of the giver's pocket, so it is surfaced rather than
+  // folded in silently — offering "20 Silk" really offers 20 Silk plus about an ADA.
+  const toTaker = withMinValue(counterparty, gives, params.coinsPerUtxoSize);
+  const toMaker = withMinValue(ctx.payment, wants, params.coinsPerUtxoSize);
+
+  // Each side is chosen against what actually leaves it, the floor included. The
+  // counterparty's leftover comes back as its own output, so their coins are
+  // taken until it can stand alone: a coin of 1.16 ADA and tokens covers 1 ADA,
+  // yet leaves 0.16 ADA with the tokens, under the ledger's minimum (22 Nov 2026).
+  const mine = selectFor(myUtxos, toTaker.amount, 'you');
+  const theirs = selectFor(theirUtxos, toMaker.amount, 'the counterparty',
+    (leftover) => leftover.length === 0 || withMinValue(counterparty, leftover, params.coinsPerUtxoSize).adaAttached === 0n);
 
   // The expiry is the transaction's own validity end, so the chain refuses the
   // offer after it, whichever tool signs it. Counted from the chain's tip, not
@@ -121,17 +134,10 @@ async function build(args: Args): Promise<void> {
   const timing = await resolveSlotConfig(ctx.network, { slot: tip.slot, time: tip.time });
   const endSlot = tip.slot + Math.ceil((expirySeconds * 1000) / timing.config.slotLength);
 
-  // Every output must carry ADA, so an asset-only side is topped up to the floor.
-  // The top-up comes out of the giver's pocket, so it is surfaced rather than
-  // folded in silently — offering "20 Silk" really offers 20 Silk plus about an ADA.
-  const toTaker = withMinValue(counterparty, gives, params.coinsPerUtxoSize);
-  const toMaker = withMinValue(ctx.payment, wants, params.coinsPerUtxoSize);
-
   // The counterparty's leftover has to be returned explicitly: the builder has one
   // change address and it belongs to the maker, who is paying the fee.
-  const theirChangeRaw = subtract(theirs.total, toMaker.amount);
-  const theirChange = withMinValue(counterparty, theirChangeRaw, params.coinsPerUtxoSize);
-  assertMeetsMinValue(counterparty, theirChange.amount, params.coinsPerUtxoSize);
+  const theirChange = subtract(theirs.total, toMaker.amount);
+  if (theirChange.length > 0) assertMeetsMinValue(counterparty, theirChange, params.coinsPerUtxoSize);
 
   const builder = makeTxBuilder(ctx.provider);
   for (const u of [...mine.chosen, ...theirs.chosen]) {
@@ -139,8 +145,11 @@ async function build(args: Args): Promise<void> {
   }
   builder
     .txOut(counterparty, toTaker.amount)      // what the maker gives
-    .txOut(ctx.payment, toMaker.amount)       // what the maker receives
-    .txOut(counterparty, theirChange.amount)  // the taker's leftover, returned
+    .txOut(ctx.payment, toMaker.amount);      // what the maker receives
+  if (theirChange.length > 0) builder.txOut(counterparty, theirChange);  // the taker's leftover, returned
+  builder
+    // The maker's other coins, for the fee when the chosen ones fall short.
+    .selectUtxosFrom(myUtxos.filter((u) => !mine.chosen.includes(u)))
     .changeAddress(ctx.payment)          // the maker's leftover, and the fee
     .invalidHereafter(endSlot)           // the chain refuses it from this slot on
     .setNetwork(meshNetworkName(ctx.network.name));
@@ -198,6 +207,8 @@ async function build(args: Args): Promise<void> {
   if (json) {
     writeJson({
       offer: encoded,
+      // The transaction's hash: the same once the taker signs, and the hash it settles under.
+      id: resolveTxHash(partiallySigned),
       network: ctx.network.name,
       maker: offer.maker, taker: offer.taker,
       adaAttachedToYourSide: toTaker.adaAttached.toString(),
@@ -282,6 +293,7 @@ async function inspect(args: Args): Promise<void> {
 
   if (json) {
     writeJson({
+      id: resolveTxHash(offer.tx),
       network: offer.network,
       role: iAmTaker ? 'taker' : iAmMaker ? 'maker' : 'observer',
       youGive, youReceive: youGet,
@@ -379,6 +391,7 @@ async function sign(args: Args): Promise<void> {
   if (json) {
     writeJson({
       offer: completed,
+      id: resolveTxHash(signed),
       signed: true,
       youGave: effect.losses,
       youReceive: effect.gains,
@@ -434,6 +447,89 @@ async function submit(args: Args): Promise<void> {
   }
   process.stdout.write(ok(`swap submitted — ${emphasis(txHash)}`) + '\n');
   process.stdout.write('\n  it needs one block to confirm — then: ada balance\n');
+}
+
+// ── cancel ──────────────────────────────────────────────────────────────────
+
+/**
+ * Withdraws an offer the active wallet made. Its transaction holds both
+ * parties' coins and the maker has signed it, so it stays takeable until one of
+ * those coins is spent or its validity ends: cancelling spends one of the
+ * maker's coins back to the maker, after which the chain refuses the offer from
+ * anyone. An offer already dead (a coin spent, or past its validity end) needs
+ * nothing sent.
+ */
+async function cancel(args: Args): Promise<void> {
+  const json = hasFlag(args, 'json');
+  const offer = decodeOffer(requireOfferArg(args));
+  const ctx = await openActive(args, flagValue(args, 'wallet'));
+  const id = resolveTxHash(offer.tx);
+
+  if (offer.network !== ctx.network.name) {
+    throw new AdaError('network_mismatch',
+      `the offer is for ${offer.network} but you are on ${ctx.network.name}`,
+      EXIT_CHAIN_REJECTED, 'switch with --network');
+  }
+  if (offer.maker.address !== ctx.payment) {
+    throw new AdaError('not_the_maker', 'only the wallet that made this offer can cancel it',
+      EXIT_CHAIN_REJECTED, `it was made by ${offer.maker.address.slice(0, 24)}… — select that wallet`);
+  }
+
+  const mine = await ctx.wallet.getUtxos();
+  const theirs = await ctx.provider.fetchAddressUTxOs(offer.taker.address);
+  const spent = spentCoins(offer.tx, [...mine, ...theirs]);
+  const expiry = await offerExpiry(offer, ctx);
+  // Only an end the transaction carries stops the chain; an offer's own word does not.
+  const deadBecause = spent.length > 0 ? 'one of its coins is already spent'
+    : expiry.validUntilSlot !== undefined && expiry.expired ? 'it is past its validity end' : undefined;
+  if (deadBecause) {
+    if (json) writeJson({ id, cancelled: true, txHash: null, reason: deadBecause });
+    else process.stdout.write(ok(`nothing to send: the chain already refuses this offer, as ${deadBecause}`) + '\n');
+    return;
+  }
+
+  const live = new Set(mine.map((u) => `${u.input.txHash}#${u.input.outputIndex}`));
+  const coin = spentCoins(offer.tx, []).map((c) => c.ref).find((ref) => live.has(ref));
+  const utxo = mine.find((u) => `${u.input.txHash}#${u.input.outputIndex}` === coin);
+  if (!utxo) {
+    throw new AdaError('no_coin_to_spend', 'none of the coins this offer spends is yours and unspent',
+      EXIT_CHAIN_REJECTED, 'only the maker\'s own coins can be spent to cancel it');
+  }
+
+  let builder = makeTxBuilder(ctx.provider);
+  const build = async (fee?: string): Promise<string> => {
+    builder = makeTxBuilder(ctx.provider);
+    builder
+      .txIn(utxo.input.txHash, utxo.input.outputIndex, utxo.output.amount, utxo.output.address)
+      .selectUtxosFrom(mine)
+      .changeAddress(ctx.payment)
+      .setNetwork(meshNetworkName(ctx.network.name));
+    if (fee) builder.setFee(fee);
+    return withoutCostModelNoise(() => builder.complete());
+  };
+  let unsignedTx: string;
+  try {
+    unsignedTx = await build();
+  } catch (err) {
+    throw translateBuildFailure(err, { what: 'cancel' });
+  }
+  const fee = builder.getActualFee();
+
+  if (!hasFlag(args, 'yes')) {
+    throw usageError(
+      `cancelling spends ${coin} back to you, for a fee of ${formatAda(fee)}`,
+      'pass --yes to cancel the offer',
+    );
+  }
+
+  const txHash = await signAndSubmit(ctx, unsignedTx, build);
+  if (json) {
+    writeJson({ id, cancelled: true, txHash, spentCoin: coin, feeLovelace: fee.toString(),
+      next: 'once it settles the chain refuses the offer: `ada tx status <txHash>`' });
+    return;
+  }
+  process.stdout.write(ok(`offer cancelled — ${emphasis(txHash)}`) + '\n');
+  process.stdout.write('\n  once it settles the chain refuses the offer\n');
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────
@@ -570,12 +666,21 @@ export function subtract(a: Asset[], b: Asset[]): Asset[] {
  * cleverer selector would reduce change, and change is not what a swap is
  * optimising for — being obviously correct is.
  */
-function selectFor(utxos: Utxo[], required: Asset[], who: string): { chosen: Utxo[]; total: Asset[] } {
+function selectFor(
+  utxos: Utxo[], required: Asset[], who: string,
+  leftoverStands: (leftover: Asset[]) => boolean = () => true,
+): { chosen: Utxo[]; total: Asset[] } {
   const need = new Map(required.map((a) => [a.unit, BigInt(a.quantity)]));
   const chosen: Utxo[] = [];
 
   for (const u of utxos) {
-    if ([...need.values()].every((q) => q <= 0n)) break;
+    if ([...need.values()].every((q) => q <= 0n)) {
+      if (leftoverStands(subtract(totalOf(chosen), required))) break;
+      // Covered, but what is left over is too small to stand as an output:
+      // another coin makes it larger.
+      chosen.push(u);
+      continue;
+    }
     let useful = false;
     for (const a of u.output.amount as Asset[]) {
       if (need.has(a.unit) && (need.get(a.unit) ?? 0n) > 0n) useful = true;
@@ -591,6 +696,14 @@ function selectFor(utxos: Utxo[], required: Asset[], who: string): { chosen: Utx
   }
 
   const short = [...need].filter(([, q]) => q > 0n);
+  if (short.length === 0 && !leftoverStands(subtract(totalOf(chosen), required))) {
+    throw new AdaError(
+      'insufficient_for_swap',
+      `${who} cannot cover the swap and keep a leftover the ledger accepts`,
+      EXIT_CHAIN_REJECTED,
+      who === 'you' ? 'fund the wallet with: ada airdrop 1000' : 'they need a little more ADA beside what they give',
+    );
+  }
   if (short.length > 0) {
     const [unit, missing] = short[0];
     throw new AdaError(

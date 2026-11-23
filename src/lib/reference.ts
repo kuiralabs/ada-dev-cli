@@ -428,7 +428,7 @@ export const COMMANDS: CommandDoc[] = [
   },
   {
     name: 'swap',
-    usage: 'ada swap <build|inspect|sign|submit>',
+    usage: 'ada swap <build|inspect|sign|submit|cancel>',
     summary: 'Two-party atomic swap — no contract needed',
     implemented: true,
     detail:
@@ -441,7 +441,10 @@ export const COMMANDS: CommandDoc[] = [
       + 'reported as misrepresented and refused.\n\n'
       + 'An offer whose coins either party has spent since it was built can never be taken, since the '
       + 'chain refuses the whole transaction: `inspect` lists them in `spentCoins` and reports '
-      + '`takeable: false`, and `sign` and `submit` refuse it.',
+      + '`takeable: false`, and `sign` and `submit` refuse it.\n\n'
+      + 'Each offer\'s `id` is its transaction\'s hash, the hash it settles under once taken. `cancel` '
+      + 'withdraws an offer you made by spending one of your coins in it back to you, after which the '
+      + 'chain refuses it from anyone; an offer already dead needs nothing sent.',
     flags: [
       { flag: '--with <addr>', description: 'the counterparty (build)' },
       { flag: '--offer <blob>', description: 'the offer, when not passed as a positional argument' },
@@ -454,6 +457,7 @@ export const COMMANDS: CommandDoc[] = [
       'ada swap inspect <offer> --json',
       'ada swap sign <offer> --yes',
       'ada swap submit <offer>',
+      'ada swap cancel <offer> --yes',
     ],
   },
   {
