@@ -262,6 +262,9 @@ async function address(args: Args): Promise<void> {
 // creating an output that sits at the validator's address carrying data.
 
 async function lock(args: Args): Promise<void> {
+  // Without a mint no validator runs, which the arguments alone say: refuse the
+  // script-only flags before the wallet, the datum or the chain is touched.
+  if (!flagValue(args, 'mint')) refuseScriptOnlyFlags(args);
   const ctx = await openActive(args);
   const loaded = open(args);
   const validator = selectValidator(loaded, selection(args));
@@ -597,6 +600,16 @@ async function anchorValidity(flags: ExtraFlags, ctx: ActiveContext): Promise<Tx
  * dropping a flag someone typed is how a security assumption goes missing.
  */
 async function scriptlessValidity(args: Args, ctx: ActiveContext): Promise<ValidityWindow> {
+  refuseScriptOnlyFlags(args);
+  const flags = readExtraFlags(args);
+  return (await anchorValidity(flags, ctx)).validity;
+}
+
+/**
+ * Refuses the flags only a validator reads, where none runs. It reads the
+ * arguments alone, so a mistyped command is refused before any chain is asked.
+ */
+function refuseScriptOnlyFlags(args: Args): void {
   for (const [flag, why] of [
     ['read-only', 'reference inputs are read by a validator, and none runs here'],
     ['signer', 'extra signers are checked by a validator, and none runs here'],
@@ -605,8 +618,6 @@ async function scriptlessValidity(args: Args, ctx: ActiveContext): Promise<Valid
       throw usageError(`--${flag} has no effect on this command`, why);
     }
   }
-  const flags = readExtraFlags(args);
-  return (await anchorValidity(flags, ctx)).validity;
 }
 
 /** How a window reads in output. Slots are meaningless without saying so. */
