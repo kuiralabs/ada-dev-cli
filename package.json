@@ -1,6 +1,6 @@
 {
   "name": "ada-dev-cli",
-  "version": "0.0.1",
+  "version": "0.1.0-rc.0",
   "description": "Cardano development CLI \u2014 local devnet, wallets, balances, transfers, native assets and atomic swaps from one command surface. Testnets only.",
   "type": "module",
   "license": "Apache-2.0",
@@ -27,7 +27,8 @@
   },
   "files": [
     "dist",
-    "docs/SKILL.md"
+    "docs/SKILL.md",
+    "npm-shrinkwrap.json"
   ],
   "engines": {
     "node": ">=20"
