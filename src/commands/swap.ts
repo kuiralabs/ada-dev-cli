@@ -23,8 +23,9 @@ import { hasFlag, flagValue } from '../lib/argv.ts';
 import { writeJson } from '../lib/json-output.ts';
 import { usageError, AdaError } from '../lib/errors.ts';
 import { EXIT_CHAIN_REJECTED } from '../lib/exit-codes.ts';
-import { openActive } from '../lib/active-wallet.ts';
-import { makeTxBuilder, meshNetworkName, withoutCostModelNoise, fetchTip } from '../lib/mesh.ts';
+import { openActive, openWatching } from '../lib/active-wallet.ts';
+import { makeTxBuilder, meshNetworkName, withoutCostModelNoise, fetchTip, type Provider } from '../lib/mesh.ts';
+import type { ResolvedNetwork } from '../lib/cli-config.ts';
 import { parseDuration } from '../lib/validity.ts';
 import { resolveSlotConfig, slotToMs } from '../lib/slot-config.ts';
 import { noUtxosError, translateBuildFailure, assertMeetsMinValue, withMinValue, assertRecipient, signAndSubmit } from '../lib/tx-common.ts';
@@ -245,7 +246,8 @@ async function build(args: Args): Promise<void> {
 async function inspect(args: Args): Promise<void> {
   const json = hasFlag(args, 'json');
   const offer = decodeOffer(requireOfferArg(args));
-  const ctx = await openActive(args, flagValue(args, 'wallet'));
+  // Reading an offer opens no key: the wallet's recorded address is enough.
+  const ctx = await openWatching(args, flagValue(args, 'wallet'));
 
   const expiry = await offerExpiry(offer, ctx);
   const expired = expiry.expired;
@@ -268,7 +270,7 @@ async function inspect(args: Args): Promise<void> {
   // whose description was edited otherwise reads as a bargain while the
   // transaction takes everything — which is exactly what this command exists to
   // catch.
-  const myUtxos = await ctx.wallet.getUtxos();
+  const myUtxos = await ctx.provider.fetchAddressUTxOs(ctx.payment);
   const theirUtxos = await ctx.provider.fetchAddressUTxOs(
     iAmTaker ? offer.maker.address : offer.taker.address,
   );
@@ -569,7 +571,7 @@ interface OfferExpiry {
  * end against the chain's tip: the offer's own expiry is the sender's claim. An
  * offer whose transaction has no end falls back to that claim.
  */
-async function offerExpiry(offer: SwapOffer, ctx: Awaited<ReturnType<typeof openActive>>): Promise<OfferExpiry> {
+async function offerExpiry(offer: SwapOffer, ctx: { provider: Provider; network: ResolvedNetwork }): Promise<OfferExpiry> {
   const endSlot = validUntilSlot(offer.tx);
   if (endSlot === undefined) {
     return { expired: isExpired(offer), expiresAtMs: offer.expiresAt * 1000 };

@@ -58,3 +58,33 @@ export function openNetwork(args: Args): { network: ResolvedNetwork; provider: P
   const network = resolveNetwork(loadConfig(), flagValue(args, 'network'));
   return { network, provider: makeProvider(network) };
 }
+
+/** A wallet as a reader sees it: its address on this network, with no key opened. */
+export interface WatchingContext {
+  network: ResolvedNetwork;
+  provider: Provider;
+  walletName: string;
+  payment: string;
+}
+
+/**
+ * The wallet this command reads about, without opening its key: the address
+ * recorded for this network when there is one, so an encrypted wallet needs no
+ * passphrase and an agent's home reads an offer beside a running proof. The key
+ * is opened only to derive an address not yet recorded, which records it.
+ */
+export async function openWatching(args: Args, explicitName?: string): Promise<WatchingContext> {
+  const config = loadConfig();
+  const network = resolveNetwork(config, flagValue(args, 'network'));
+  const name = explicitName ?? flagValue(args, 'wallet') ?? config.activeWallet;
+  if (!name) {
+    throw configError(
+      'no wallet selected',
+      'create one with: ada wallet generate <name>, or select one with: ada wallet use <name>',
+    );
+  }
+  const recorded = loadWallet(name).addresses[network.name];
+  if (recorded) return { network, provider: makeProvider(network), walletName: name, payment: recorded };
+  const opened = await openActive(args, name);
+  return { network, provider: opened.provider, walletName: name, payment: opened.payment };
+}
