@@ -27,7 +27,7 @@ const passphrase = randomBytes(24).toString('hex');
 
 /** The CLI under the throwaway HOME, with or without the passphrase. */
 function adaLocked(args: string[], withPassphrase: boolean): Record<string, any> {
-  const env = { ...process.env, HOME: home };
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
   delete env.ADA_WALLET_PASSPHRASE;
   if (withPassphrase) env.ADA_WALLET_PASSPHRASE = passphrase;
   try {
