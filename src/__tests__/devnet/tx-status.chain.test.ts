@@ -36,6 +36,12 @@ describe(`tx status, against a live chain (${NETWORK})`, () => {
     // Providers differ on which they carry, but a confirmed transaction must be
     // placed somewhere — a state of on-chain with neither would be a shrug.
     expect(seen!.slot ?? seen!.block).toBeDefined();
+    // What an agent's home keeps as the receipt: the block, its hash and time, and the fee or why it is missing.
+    expect(seen!.block, 'the block height').toBeGreaterThan(0);
+    expect(seen!.blockHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(Number.isNaN(Date.parse(seen!.blockTime)), 'the block time').toBe(false);
+    if (seen!.feeLovelace !== undefined) expect(BigInt(seen!.feeLovelace)).toBeGreaterThan(0n);
+    else expect(seen!.feeUnavailable).toBeTruthy();
   }, TEST_TIMEOUT);
 
   chain()('does not confuse a transaction it has never seen with one in flight', async () => {

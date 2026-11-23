@@ -40,6 +40,10 @@ export const KOIOS_HOST_SUFFIX = '.koios.rest';
 /** Paths on a Koios base URL (which already ends in its API version). */
 export const KOIOS_ENDPOINTS = {
   genesis: '/genesis',
+  /** How many blocks confirm each transaction; null for one the chain has not recorded. */
+  txStatus: '/tx_status',
+  blocks: '/blocks',
+  blockTxs: '/block_txs',
 } as const;
 
 /**
