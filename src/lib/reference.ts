@@ -54,6 +54,7 @@ export const GLOBAL_FLAGS: FlagDoc[] = [
 export const SHARED_FLAGS: FlagDoc[] = [
   { flag: '--network <name>', description: 'devnet, preprod, preview, dijkstra or musashi — overrides the configured default for this run' },
   { flag: '--wallet <name>', description: 'act on a named wallet instead of the active one' },
+  { flag: '--head <url>', description: 'work inside a Hydra head instead of on the chain: its node answers for coins, parameters and submits, with no fees; a proxy\'s credentials come from ADA_HEAD_HEADERS, a JSON object of request headers' },
   { flag: '--yes', description: 'build *and submit*; without it the command stops at a dry run' },
 ];
 

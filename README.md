@@ -149,6 +149,8 @@ point the tool at a Koios-compatible one: `ada config set endpoints.musashi.apiU
 A configured address is used on any network; if it needs a token, set `ADA_KOIOS_TOKEN`. Neither
 network has a faucet this tool can call: `ada airdrop` names each network's own.
 
+**Inside a Hydra head.** `--head <url>` points `balance`, `utxos`, `transfer`, `asset send` and `swap` at a Hydra head's node instead of the chain: the head answers for coins, protocol parameters and submits, and the same commands build and sign as on the chain, with the head's ledger rules (no fees). The time still comes from the network, whose slots the head follows. A head's API has no authentication of its own, so one shared with others sits behind a proxy; its credentials go in `ADA_HEAD_HEADERS`, a JSON object of request headers, never on the command line. A head keeps no history, so `tx status` stays on the chain. `npm run test:head` runs a swap inside a real offline head (Docker and `ghcr.io/cardano-scaling/hydra-node:2.4.2`).
+
 **Unknown flags are an error.** A flag a command does not implement stops it rather
 than being ignored, and the message names the closest one that exists. This
 catches the mistake worth catching — `--wallett alice` used to report the *active*

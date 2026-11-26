@@ -10,7 +10,7 @@ import { flagValue } from './argv.ts';
 import { loadConfig, resolveNetwork, type ResolvedNetwork } from './cli-config.ts';
 import { configError } from './errors.ts';
 import { loadWallet, rememberAddresses, type StoredWallet } from './wallet-store.ts';
-import { makeProvider, openWallet, addressesOf, type Provider } from './mesh.ts';
+import { makeProvider, makeLoadedProvider, openWallet, addressesOf, type Provider } from './mesh.ts';
 import type { MeshWallet } from '@meshsdk/core';
 
 export interface ActiveContext {
@@ -45,7 +45,7 @@ export async function openActive(args: Args, explicitName?: string): Promise<Act
   }
 
   const stored = loadWallet(name);
-  const provider = makeProvider(network);
+  const provider = await makeLoadedProvider(network, flagValue(args, 'head'));
   const wallet = await openWallet(stored, network, provider);
   const { payment, stake } = await addressesOf(wallet);
   rememberAddresses(stored, network.name, payment, stake);
@@ -84,7 +84,7 @@ export async function openWatching(args: Args, explicitName?: string): Promise<W
     );
   }
   const recorded = loadWallet(name).addresses[network.name];
-  if (recorded) return { network, provider: makeProvider(network), walletName: name, payment: recorded };
+  if (recorded) return { network, provider: await makeLoadedProvider(network, flagValue(args, 'head')), walletName: name, payment: recorded };
   const opened = await openActive(args, name);
   return { network, provider: opened.provider, walletName: name, payment: opened.payment };
 }

@@ -12,6 +12,7 @@ import { EXIT_INTERNAL } from './exit-codes.ts';
 import { assertNotMainnet, unsealWallet, type StoredWallet } from './wallet-store.ts';
 import { dim } from '../ui/colors.ts';
 import { resolveSlotConfig, describeSlotConfig } from './slot-config.ts';
+import { HeadProvider } from './hydra-head.ts';
 
 /**
  * Cardano's network discriminator: 0 for every test network, 1 for mainnet.
@@ -41,7 +42,8 @@ export function meshNetworkName(network: NetworkName): 'mainnet' | 'preprod' | '
   }
 }
 
-export type Provider = YaciProvider | BlockfrostProvider | KoiosProvider;
+export type ChainProvider = YaciProvider | BlockfrostProvider | KoiosProvider;
+export type Provider = ChainProvider | HeadProvider;
 
 /**
  * Build a chain provider for the resolved network.
@@ -59,7 +61,21 @@ export type Provider = YaciProvider | BlockfrostProvider | KoiosProvider;
  * URL — the same two-API split this tool already models, and what makes the faucet
  * reachable through the same object.
  */
-export function makeProvider(network: ResolvedNetwork): Provider {
+export function makeProvider(network: ResolvedNetwork, head?: string): Provider {
+  // In a Hydra head, the head answers for coins, parameters and submits; the
+  // network's own provider still answers for the time, which the head follows.
+  if (head !== undefined) return new HeadProvider(head, makeChainProvider(network));
+  return makeChainProvider(network);
+}
+
+/** The provider for this network, with a head's parameters read before anything is built in it. */
+export async function makeLoadedProvider(network: ResolvedNetwork, head?: string): Promise<Provider> {
+  const provider = makeProvider(network, head);
+  if (provider instanceof HeadProvider) await provider.load();
+  return provider;
+}
+
+function makeChainProvider(network: ResolvedNetwork): ChainProvider {
   if (network.isLocal) {
     return new YaciProvider(`${network.apiUrl}/api/v1/`, network.adminUrl);
   }
@@ -99,7 +115,8 @@ export function configuredKoios(baseUrl: string, token: string | undefined): Koi
 }
 
 /** Which provider answered, for reporting. */
-export function providerName(provider: Provider): 'yaci' | 'blockfrost' | 'koios' {
+export function providerName(provider: Provider): 'yaci' | 'blockfrost' | 'koios' | 'head' {
+  if (provider instanceof HeadProvider) return 'head';
   if (provider instanceof YaciProvider) return 'yaci';
   if (provider instanceof BlockfrostProvider) return 'blockfrost';
   return 'koios';
@@ -553,6 +570,11 @@ export function makeTxBuilder(provider: Provider, opts: TxBuilderOptions = {}): 
   // getting one right while leaving the other wrong looks like a validator bug.
   if (opts.costModels) b.setCostModels(opts.costModels);
 
+  // A head has its own ledger rules: no fees, and its own minimum per output.
+  // Built with Mesh's defaults, a transaction in a head pays a chain's fee for
+  // nothing, which the head accepts and burns.
+  if (provider instanceof HeadProvider) b.protocolParams(provider.parameters);
+
   return b;
 }
 
@@ -578,6 +600,8 @@ export interface ChainTip {
  * provider to answer "is it up yet".
  */
 export async function fetchTip(provider: Provider): Promise<ChainTip> {
+  // A head's slots are the chain's: it has no blocks of its own to report.
+  if (provider instanceof HeadProvider) return fetchTip(provider.chain);
   // The providers genuinely disagree here, so the difference is handled once, in
   // the file that owns this boundary. Koios is not Blockfrost-shaped: it answers
   // `tip` with an array, and has no `blocks/latest` at all.

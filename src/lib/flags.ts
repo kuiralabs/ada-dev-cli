@@ -88,7 +88,7 @@ export function acceptedFlags(command: string): readonly string[] | undefined {
   if (!own) return undefined;
   return [
     ...UNIVERSAL,
-    ...(WALLET_AWARE.includes(command) ? ['wallet', 'network'] : []),
+    ...(WALLET_AWARE.includes(command) ? ['wallet', 'network', 'head'] : []),
     ...(NETWORK_AWARE.includes(command) ? ['network'] : []),
     ...own,
   ];
