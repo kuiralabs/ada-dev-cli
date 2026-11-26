@@ -31,10 +31,13 @@ const HEAD_PATHS = {
   utxo: 'snapshot/utxo',
   protocolParameters: 'protocol-parameters',
   transaction: 'transaction',
+  head: 'head',
+  commit: 'commit',
+  decommit: 'decommit',
 } as const;
 
 /** A coin in the head, as hydra-node writes it: ADA in lovelace, every other asset by policy and name. */
-type HeadValue = { lovelace?: number | string } & Record<string, unknown>;
+type HeadValue = { lovelace?: number | string | bigint } & Record<string, unknown>;
 interface HeadTxOut {
   address: string;
   value: HeadValue;
@@ -153,6 +156,34 @@ export class HeadProvider implements IFetcher, ISubmitter {
     return false;
   }
 
+  /** The head's state, as its node names it: Idle, Initial, Open, Closed, FanoutPossible or Final. */
+  async state(): Promise<string> {
+    const head = (await this.get(HEAD_PATHS.head)) as { tag?: string };
+    return head.tag ?? 'unknown';
+  }
+
+  /**
+   * Has the head draft a deposit of these coins of the chain, deposited whole: the transaction comes back unsigned,
+   * for their owner to sign and submit on the chain. The head's operator may pay its fee.
+   */
+  async draftDeposit(coins: readonly UTxO[]): Promise<string> {
+    const response = await this.request(HEAD_PATHS.commit, {
+      method: 'POST',
+      body: exactJson(Object.fromEntries(coins.map((coin) => [`${coin.input.txHash}#${coin.input.outputIndex}`, headTxOutFrom(coin)]))),
+    });
+    const draft = (await response.json()) as { cborHex?: string };
+    if (typeof draft.cborHex !== 'string') throw new AdaError('head_refused', `the head drafted no deposit: ${JSON.stringify(draft).slice(0, 300)}`, EXIT_NETWORK);
+    return draft.cborHex;
+  }
+
+  /** Asks the head to pay a signed transaction's outputs out on the chain: a withdrawal of the coins it spends. */
+  async withdraw(signedTx: string): Promise<void> {
+    await this.request(HEAD_PATHS.decommit, {
+      method: 'POST',
+      body: JSON.stringify({ type: 'Tx ConwayEra', description: '', cborHex: signedTx }),
+    });
+  }
+
   private async utxos(): Promise<UTxO[]> {
     const set = (await this.get(HEAD_PATHS.utxo)) as Record<string, HeadTxOut>;
     return Object.entries(set).map(([ref, out]) => utxoFrom(ref, out));
@@ -216,6 +247,25 @@ export function utxoFrom(ref: string, out: HeadTxOut): UTxO {
     },
   };
 }
+
+/** A coin of the chain as hydra-node reads one: its address and value, ADA in lovelace and each asset by policy and name. */
+export function headTxOutFrom(coin: UTxO): HeadTxOut {
+  const value: HeadValue = {};
+  for (const { unit, quantity } of coin.output.amount) {
+    if (unit === 'lovelace') { value.lovelace = BigInt(quantity); continue; }
+    const policy = unit.slice(0, 56);
+    const names = (value[policy] ?? {}) as Record<string, bigint>;
+    names[unit.slice(56)] = BigInt(quantity);
+    value[policy] = names;
+  }
+  return { address: coin.output.address, value, datumhash: coin.output.dataHash ?? null, inlineDatumRaw: coin.output.plutusData ?? null, referenceScript: null };
+}
+
+/** JSON with every bigint written as the exact integer it is: hydra-node reads quantities as numbers, past 2^53 too. */
+export function exactJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v) => (typeof v === 'bigint' ? `${BIG_MARK}${v}` : v)).replace(new RegExp(`"${BIG_MARK}(\\d+)"`, 'g'), '$1');
+}
+const BIG_MARK = '__ada_exact_integer__';
 
 /** A head value's assets: lovelace first, then each asset by its unit, policy id and name together. */
 export function assetsFrom(value: HeadValue): Asset[] {

@@ -22,6 +22,7 @@ export const COMMAND_LOADERS: Record<string, CommandLoader> = {
   transfer: () => import('../commands/transfer.ts'),
   asset: () => import('../commands/asset.ts'),
   swap: () => import('../commands/swap.ts'),
+  head: () => import('../commands/head.ts'),
   contract: () => import('../commands/contract.ts'),
   dev: () => import('../commands/dev.ts'),
   tip: () => import('../commands/tip.ts'),

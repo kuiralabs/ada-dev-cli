@@ -428,6 +428,23 @@ export const COMMANDS: CommandDoc[] = [
     ],
   },
   {
+    name: 'head',
+    usage: 'ada head <status|deposit|withdraw> --head <url>',
+    summary: 'A wallet\'s coins in and out of a Hydra head',
+    implemented: true,
+    detail:
+      'A Hydra head is a ledger a few parties keep between themselves and settle on Cardano when it closes, '
+      + 'with no fees inside it. `status` says the head\'s state and what the wallet holds in it. `deposit` '
+      + 'moves coins of the chain into the head, each coin whole: the head drafts the deposit and the wallet '
+      + 'signs and submits it on the chain. `withdraw` brings every coin the wallet holds in the head back to '
+      + 'its address on the chain. Inside the head, use the ordinary commands with `--head`: balance, utxos, '
+      + 'transfer, asset send and swap.',
+    flags: [
+      { flag: '--give <assets>', description: 'deposit: what to move into the head, as swap takes it (20ADA, <unit>:5); the coins holding it go whole' },
+    ],
+    examples: ['ada head status --head http://127.0.0.1:4001', 'ada head deposit --head http://127.0.0.1:4001 --give 20ADA --yes', 'ada head withdraw --head http://127.0.0.1:4001 --yes'],
+  },
+  {
     name: 'swap',
     usage: 'ada swap <build|inspect|sign|submit|cancel>',
     summary: 'Two-party atomic swap — no contract needed',

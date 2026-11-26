@@ -37,7 +37,7 @@ const UNIVERSAL: readonly string[] = ['json', 'help', 'h', 'version', 'v'];
  * is a property of the helper rather than of any one command — listing it by hand
  * nineteen times is how the two drift apart.
  */
-const WALLET_AWARE: readonly string[] = ['airdrop', 'asset', 'balance', 'contract', 'swap', 'transfer', 'utxos'];
+const WALLET_AWARE: readonly string[] = ['airdrop', 'asset', 'balance', 'contract', 'head', 'swap', 'transfer', 'utxos'];
 
 /** Commands that resolve a network but no wallet. */
 const NETWORK_AWARE: readonly string[] = [
@@ -75,6 +75,7 @@ const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
   slot: [],
   status: [],
   swap: ['expires-in', 'give', 'offer', 'want', 'with', 'yes'],
+  head: ['give', 'yes'],
   tip: [],
   tx: ['wait'],
   transfer: ['lovelace', 'yes'],

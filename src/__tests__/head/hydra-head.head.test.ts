@@ -130,6 +130,12 @@ describe('a swap inside a Hydra head', () => {
     expect(holdings(maker)).toEqual({ lovelace: 50_000_000n, [ASSET_A]: 10n });
   }, TIMEOUT_MS);
 
+  it('says the head is open and what the wallet holds in it', () => {
+    const status = ada(['head', 'status', '--head', HEAD], 'taker');
+    expect(status).toMatchObject({ state: 'Open', address: taker, coins: 1 });
+    expect(status.holds).toEqual(expect.arrayContaining([{ unit: 'lovelace', quantity: '50000000' }, { unit: ASSET_B, quantity: '8' }]));
+  }, TIMEOUT_MS);
+
   it('swaps the two assets exactly, the ADA untouched, with no fee', () => {
     const built = ada(['swap', 'build', '--with', taker, '--give', `${ASSET_A}:10`, '--want', `${ASSET_B}:8`, '--yes', '--head', HEAD], 'maker');
     const inspected = ada(['swap', 'inspect', built.offer, '--head', HEAD], 'taker');

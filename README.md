@@ -69,6 +69,7 @@ any Cardano code, whether or not you use this tool.
 | `ada swap inspect` | Show exactly what an offer would do before signing |
 | `ada swap sign` | Co-sign a received offer |
 | `ada swap submit` | Submit the fully-signed swap |
+| `ada head status\|deposit\|withdraw` | A wallet's coins in and out of a Hydra head (`--head <url>`) |
 | `ada address derive` | Derive an address through `cardano-address`, cross-checked against the wallet |
 | `ada address inspect` | Decode an address and show its parts |
 | `ada tip` | Current chain tip |
