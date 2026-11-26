@@ -22,6 +22,7 @@ import { openActive } from '../lib/active-wallet.ts';
 import { HeadProvider } from '../lib/hydra-head.ts';
 import { makeTxBuilder, meshNetworkName, withoutCostModelNoise, type ChainProvider } from '../lib/mesh.ts';
 import { parseAssetSpec, totalOf } from './swap.ts';
+import { withMinValue } from '../lib/tx-common.ts';
 import { fields, heading, ok, warn } from '../ui/format.ts';
 import type { UTxO } from '@meshsdk/common';
 
@@ -81,18 +82,28 @@ export function coinsCovering(coins: readonly UTxO[], wanted: ReadonlyArray<{ un
 async function deposit(args: Args, ctx: Context, inHead: HeadProvider, json: boolean): Promise<void> {
   const giveSpec = flagValue(args, 'give');
   if (!giveSpec) throw usageError('head deposit needs --give', 'example: ada head deposit --head <url> --give 20ADA');
-  const coins = coinsCovering(await ctx.wallet.getUtxos(), parseAssetSpec(giveSpec));
-  const moves = totalOf(coins);
+  // Exactly what is asked goes in, with the ADA the ledger requires beside an asset; the rest of the coins it is taken
+  // from comes back on the chain.
+  const params = await ctx.provider.fetchProtocolParameters();
+  let goesIn = withMinValue(ctx.payment, parseAssetSpec(giveSpec), params.coinsPerUtxoSize);
+  let coins = coinsCovering(await ctx.wallet.getUtxos(), goesIn.amount);
   if (!hasFlag(args, 'yes')) {
-    if (json) return writeJson({ dryRun: true, coins: coins.map(ref), deposits: moves });
-    process.stdout.write(warn('dry run: these coins would go into the head whole; add --yes to deposit them') + '\n'
-      + fields(moves.map((a): [string, string] => [a.unit, a.quantity])) + '\n');
+    if (json) return writeJson({ dryRun: true, coins: coins.map(ref), deposits: goesIn.amount, adaAttached: goesIn.adaAttached.toString() });
+    process.stdout.write(warn('dry run: this would go into the head, the rest of its coins staying on the chain; add --yes to deposit it') + '\n'
+      + fields(goesIn.amount.map((a): [string, string] => [a.unit, a.quantity])) + '\n');
     return;
   }
-  const draft = await inHead.draftDeposit(coins);
+  let draft = await inHead.draftDeposit(coins, blueprintOf(ctx, inHead, coins, goesIn.amount), ctx.payment);
+  if (typeof draft !== 'string') {
+    // Asked once more with the ADA raised to the head's own floor, which the result reports.
+    goesIn = { amount: withLovelace(goesIn.amount, draft.tooLow), adaAttached: goesIn.adaAttached + draft.tooLow - lovelaceOf(goesIn.amount) };
+    coins = coinsCovering(await ctx.wallet.getUtxos(), goesIn.amount);
+    draft = await inHead.draftDeposit(coins, blueprintOf(ctx, inHead, coins, goesIn.amount), ctx.payment);
+    if (typeof draft !== 'string') throw new AdaError('head_refused', `the head refused the deposit as too low, even at ${draft.tooLow} lovelace`, EXIT_CHAIN_REJECTED);
+  }
   const signed = await ctx.wallet.signTx(draft, true);
-  const txHash = await ctx.wallet.submitTx(signed);
-  if (json) return writeJson({ deposited: true, txHash, coins: coins.map(ref), deposits: moves, next: 'the head holds them once the chain settles the deposit: ada head status --head <url>' });
+  const txHash = await inHead.submitOnChain(signed);
+  if (json) return writeJson({ deposited: true, txHash, coins: coins.map(ref), deposits: goesIn.amount, adaAttached: goesIn.adaAttached.toString(), next: 'the head holds it once the chain settles the deposit and its deposit period passes: ada head status --head <url>' });
   process.stdout.write(ok(`deposit submitted — ${txHash}`) + '\n');
 }
 
@@ -116,6 +127,21 @@ async function withdraw(args: Args, ctx: Context, inHead: HeadProvider, mine: UT
   const id = resolveTxHash(signed);
   if (json) return writeJson({ withdrawing: true, id, coins: mine.map(ref), withdraws: moves, next: 'the head pays them out on the chain: ada balance' });
   process.stdout.write(ok(`withdrawal asked — ${id}`) + '\n');
+}
+
+/** The deposit's blueprint: the coins it takes, and one output to the wallet of exactly what goes in; unbalanced, with no fee. */
+function blueprintOf(ctx: Context, inHead: HeadProvider, coins: readonly UTxO[], goesIn: Array<{ unit: string; quantity: string }>): string {
+  const builder = makeTxBuilder(inHead);
+  for (const coin of coins) builder.txIn(coin.input.txHash, coin.input.outputIndex, coin.output.amount, coin.output.address);
+  return builder.txOut(ctx.payment, goesIn).setNetwork(meshNetworkName(ctx.network.name)).completeUnbalanced();
+}
+
+const lovelaceOf = (assets: ReadonlyArray<{ unit: string; quantity: string }>): bigint =>
+  assets.filter((a) => a.unit === 'lovelace').reduce((total, a) => total + BigInt(a.quantity), 0n);
+
+/** The same assets with their ADA set to `lovelace`. */
+function withLovelace(assets: ReadonlyArray<{ unit: string; quantity: string }>, lovelace: bigint): Array<{ unit: string; quantity: string }> {
+  return [{ unit: 'lovelace', quantity: lovelace.toString() }, ...assets.filter((a) => a.unit !== 'lovelace')];
 }
 
 const ref = (coin: UTxO): string => `${coin.input.txHash}#${coin.input.outputIndex}`;

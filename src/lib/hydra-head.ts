@@ -34,6 +34,7 @@ const HEAD_PATHS = {
   head: 'head',
   commit: 'commit',
   decommit: 'decommit',
+  submitOnChain: 'cardano-transaction',
 } as const;
 
 /** A coin in the head, as hydra-node writes it: ADA in lovelace, every other asset by policy and name. */
@@ -163,17 +164,39 @@ export class HeadProvider implements IFetcher, ISubmitter {
   }
 
   /**
-   * Has the head draft a deposit of these coins of the chain, deposited whole: the transaction comes back unsigned,
-   * for their owner to sign and submit on the chain. The head's operator may pay its fee.
+   * Has the head draft a deposit: `blueprint` is an unsigned transaction spending `coins` whose outputs are exactly
+   * what goes into the head; whatever else the coins hold comes back on the chain to `changeAddress`. The draft comes
+   * back unsigned, for the coins' owner to sign; the head's operator may pay its fee.
    */
-  async draftDeposit(coins: readonly UTxO[]): Promise<string> {
+  async draftDeposit(coins: readonly UTxO[], blueprint: string, changeAddress: string): Promise<string | { tooLow: bigint }> {
     const response = await this.request(HEAD_PATHS.commit, {
       method: 'POST',
-      body: exactJson(Object.fromEntries(coins.map((coin) => [`${coin.input.txHash}#${coin.input.outputIndex}`, headTxOutFrom(coin)]))),
+      body: exactJson({
+        blueprintTx: { type: 'Tx ConwayEra', description: '', cborHex: blueprint },
+        utxo: Object.fromEntries(coins.map((coin) => [`${coin.input.txHash}#${coin.input.outputIndex}`, headTxOutFrom(coin)])),
+        changeAddress,
+      }),
     });
-    const draft = (await response.json()) as { cborHex?: string };
+    const draft = (await response.json()) as { cborHex?: string; tag?: string; minimumValue?: number };
+    // The head keeps its own floor for a deposit, above the ledger's minimum for the same output.
+    if (draft.tag === 'DepositTooLow' && typeof draft.minimumValue === 'number') return { tooLow: BigInt(draft.minimumValue) };
     if (typeof draft.cborHex !== 'string') throw new AdaError('head_refused', `the head drafted no deposit: ${JSON.stringify(draft).slice(0, 300)}`, EXIT_NETWORK);
     return draft.cborHex;
+  }
+
+  /**
+   * Submits a signed transaction on the chain through the head's own node: the node the head watches, so a deposit
+   * it drafted is seen by it as soon as the chain is.
+   */
+  async submitOnChain(signedTx: string): Promise<string> {
+    const response = await this.request(HEAD_PATHS.submitOnChain, {
+      method: 'POST',
+      body: JSON.stringify({ type: 'Tx ConwayEra', description: '', cborHex: signedTx }),
+    });
+    const answer = (await response.json()) as { tag?: string };
+    if (answer.tag !== 'TransactionSubmitted') throw new AdaError('head_refused', `the head's node did not submit it: ${JSON.stringify(answer).slice(0, 300)}`, EXIT_CHAIN_REJECTED);
+    const { resolveTxHash } = await import('@meshsdk/core');
+    return resolveTxHash(signedTx);
   }
 
   /** Asks the head to pay a signed transaction's outputs out on the chain: a withdrawal of the coins it spends. */
@@ -202,7 +225,7 @@ export class HeadProvider implements IFetcher, ISubmitter {
       throw new AdaError('head_unreachable', `could not reach the head at ${this.url}: ${message}`, EXIT_NETWORK);
     }
     // A submit answers 400 and 503 with a reason the caller needs, so those bodies are read, not refused here.
-    if (!response.ok && !(path === HEAD_PATHS.transaction && (response.status === 400 || response.status === 503))) {
+    if (!response.ok && !((path === HEAD_PATHS.transaction || path === HEAD_PATHS.submitOnChain || path === HEAD_PATHS.commit) && (response.status === 400 || response.status === 503))) {
       const text = (await response.text()).slice(0, 300);
       throw new AdaError('head_refused', `the head at ${this.url} answered ${response.status}: ${text}`, EXIT_NETWORK,
         response.status === 401 || response.status === 403 ? `check the credentials in ${HEAD_HEADERS_ENV}` : undefined);
