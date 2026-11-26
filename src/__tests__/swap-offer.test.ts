@@ -8,9 +8,7 @@
 // itself.
 
 import { describe, it, expect } from 'vitest';
-import {
-  encodeOffer, decodeOffer, isExpired, OFFER_VERSION, type SwapOffer,
-} from '../lib/swap-offer.ts';
+import { encodeOffer, decodeOffer, isExpired, OFFER_VERSION, type SwapOffer, placeProblem } from '../lib/swap-offer.ts';
 import { claimMismatches, type NetEffect } from '../lib/swap-verify.ts';
 import { AdaError } from '../lib/errors.ts';
 import { LOVELACE_UNIT } from '../lib/amount.ts';
@@ -141,5 +139,21 @@ describe('the description is checked against the transaction', () => {
       grossReceived: [{ unit: SILK, quantity: '20' }],
       losses: [{ unit: LOVELACE_UNIT, quantity: '40000000' }],
     }))).toEqual([]);
+  });
+});
+
+describe('where an offer is taken', () => {
+  const made = { version: OFFER_VERSION, network: 'preprod', tx: 'ab', maker: { address: 'a', gives: [] }, taker: { address: 'b', gives: [] }, makerSigned: true, expiresAt: 2, createdAt: 1 };
+
+  it('keeps an offer made in a head marked as such through its encoding, and an older offer as one of the chain', () => {
+    expect(decodeOffer(encodeOffer({ ...made, inHead: true })).inHead).toBe(true);
+    expect(decodeOffer(encodeOffer(made))).not.toHaveProperty('inHead');
+  });
+
+  it('refuses an offer of a head read on the chain, where its coins would look spent, and one of the chain read in a head', () => {
+    expect(placeProblem({ ...made, inHead: true }, false)?.code).toBe('offer_in_head');
+    expect(placeProblem(made, true)?.code).toBe('offer_on_chain');
+    expect(placeProblem({ ...made, inHead: true }, true)).toBeNull();
+    expect(placeProblem(made, false)).toBeNull();
   });
 });

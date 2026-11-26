@@ -36,6 +36,9 @@ export interface SwapOffer {
    *  built against has moved on. */
   expiresAt: number;
   createdAt: number;
+  /** Made in a Hydra head, against the head's coins, and so taken only in it. Absent on an offer of the chain, as on
+   *  every offer made before heads. */
+  inHead?: true;
 }
 
 /**
@@ -94,7 +97,23 @@ export function decodeOffer(encoded: string): SwapOffer {
     makerSigned: offer.makerSigned === true,
     expiresAt: offer.expiresAt,
     createdAt: offer.createdAt,
+    ...(offer.inHead === true ? { inHead: true as const } : {}),
   };
+}
+
+/**
+ * Why this offer cannot be read or taken where the command is pointed, or null: an offer made in a head names coins
+ * the chain never had, so read on the chain it looks as if every coin were spent; and one made on the chain names coins
+ * no head holds.
+ */
+export function placeProblem(offer: SwapOffer, inHead: boolean): { code: string; message: string; hint: string } | null {
+  if (offer.inHead === true && !inHead) {
+    return { code: 'offer_in_head', message: 'this offer was made in a Hydra head, and its coins are there, not on the chain', hint: 'read and take it with --head <url>, the head it was made in' };
+  }
+  if (offer.inHead !== true && inHead) {
+    return { code: 'offer_on_chain', message: 'this offer was made on the chain, not in a Hydra head', hint: 'read and take it without --head' };
+  }
+  return null;
 }
 
 export const isExpired = (offer: SwapOffer, now = Date.now()): boolean =>

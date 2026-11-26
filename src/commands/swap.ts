@@ -25,6 +25,7 @@ import { usageError, AdaError } from '../lib/errors.ts';
 import { EXIT_CHAIN_REJECTED } from '../lib/exit-codes.ts';
 import { openActive, openWatching } from '../lib/active-wallet.ts';
 import { makeTxBuilder, meshNetworkName, withoutCostModelNoise, fetchTip, type Provider } from '../lib/mesh.ts';
+import { HeadProvider } from '../lib/hydra-head.ts';
 import type { ResolvedNetwork } from '../lib/cli-config.ts';
 import { parseDuration } from '../lib/validity.ts';
 import { resolveSlotConfig, slotToMs } from '../lib/slot-config.ts';
@@ -32,7 +33,7 @@ import { noUtxosError, translateBuildFailure, assertMeetsMinValue, withMinValue,
 import { resolveTxHash } from '@meshsdk/core';
 import { adaToLovelace, lovelaceToAda, formatAda, LOVELACE_UNIT } from '../lib/amount.ts';
 import {
-  encodeOffer, decodeOffer, isExpired, OFFER_VERSION,
+  encodeOffer, decodeOffer, isExpired, placeProblem, OFFER_VERSION,
   type SwapOffer,
 } from '../lib/swap-offer.ts';
 import { netEffectFor, claimMismatches, assertClaimsMatch, validUntilSlot, spentCoins } from '../lib/swap-verify.ts';
@@ -196,6 +197,7 @@ async function build(args: Args): Promise<void> {
     taker: { address: counterparty, gives: toMaker.amount },
     makerSigned: true,
     createdAt: now,
+    ...(ctx.provider instanceof HeadProvider ? { inHead: true as const } : {}),
     // When the chain stops accepting it, by the network's own timing when that
     // agrees with the tip, else by this machine's clock.
     expiresAt: timing.verified
@@ -248,6 +250,7 @@ async function inspect(args: Args): Promise<void> {
   const offer = decodeOffer(requireOfferArg(args));
   // Reading an offer opens no key: the wallet's recorded address is enough.
   const ctx = await openWatching(args, flagValue(args, 'wallet'));
+  assertPlace(offer, ctx.provider);
 
   const expiry = await offerExpiry(offer, ctx);
   const expired = expiry.expired;
@@ -347,6 +350,7 @@ async function sign(args: Args): Promise<void> {
   const json = hasFlag(args, 'json');
   const offer = decodeOffer(requireOfferArg(args));
   const ctx = await openActive(args, flagValue(args, 'wallet'));
+  assertPlace(offer, ctx.provider);
 
   // Each of these is an adversarial case. They are refused rather than warned
   // about, because by this point a signature is about to exist.
@@ -415,6 +419,7 @@ async function submit(args: Args): Promise<void> {
   const json = hasFlag(args, 'json');
   const offer = decodeOffer(requireOfferArg(args));
   const ctx = await openActive(args, flagValue(args, 'wallet'));
+  assertPlace(offer, ctx.provider);
 
   if ((await offerExpiry(offer, ctx)).expired) {
     throw new AdaError('offer_expired', 'this offer has expired', EXIT_CHAIN_REJECTED,
@@ -465,6 +470,7 @@ async function cancel(args: Args): Promise<void> {
   const json = hasFlag(args, 'json');
   const offer = decodeOffer(requireOfferArg(args));
   const ctx = await openActive(args, flagValue(args, 'wallet'));
+  assertPlace(offer, ctx.provider);
   const id = resolveTxHash(offer.tx);
 
   if (offer.network !== ctx.network.name) {
@@ -588,6 +594,12 @@ async function offerExpiry(offer: SwapOffer, ctx: { provider: Provider; network:
     ? slotToMs(endSlot, timing.config)
     : Date.now() + (endSlot - tip.slot) * timing.config.slotLength;
   return { expired, expiresAtMs, validUntilSlot: endSlot };
+}
+
+/** Refuses an offer read where its coins are not: in a head for an offer of the chain, or the other way round. */
+function assertPlace(offer: SwapOffer, provider: Provider): void {
+  const problem = placeProblem(offer, provider instanceof HeadProvider);
+  if (problem) throw new AdaError(problem.code, problem.message, EXIT_CHAIN_REJECTED, problem.hint);
 }
 
 function requireOfferArg(args: Args): string {

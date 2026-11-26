@@ -160,6 +160,10 @@ describe('a swap inside a Hydra head', () => {
     expect(after.spentCoins).toHaveLength(2);
   }, TIMEOUT_MS);
 
+  it('refuses to read an offer made in the head on the chain, where its coins would look spent, pointing at --head', () => {
+    expect(refusal(['swap', 'inspect', signedOffer, '--wallet', 'taker'])).toMatchObject({ ok: false, code: 'offer_in_head' });
+  }, TIMEOUT_MS);
+
   it('refuses to submit the same swap twice, the head keeping the coins it moved once', () => {
     expect(refusal(['swap', 'submit', signedOffer, '--head', HEAD, '--wallet', 'taker'])).toMatchObject({ ok: false, code: 'offer_coins_spent' });
     expect(holdings(taker)).toEqual({ lovelace: 50_000_000n, [ASSET_A]: 10n });
