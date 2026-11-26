@@ -169,6 +169,16 @@ describe('a swap inside a Hydra head', () => {
     expect(holdings(taker)).toEqual({ lovelace: 50_000_000n, [ASSET_A]: 10n });
   }, TIMEOUT_MS);
 
+  it('signs and submits in one run with --submit, the swap back as exact, with no fee', () => {
+    // The maker now holds the 8 it was given and offers them back for the 10.
+    const built = ada(['swap', 'build', '--with', taker, '--give', `${ASSET_B}:8`, '--want', `${ASSET_A}:10`, '--yes', '--head', HEAD], 'maker');
+    const done = ada(['swap', 'sign', built.offer, '--yes', '--submit', '--head', HEAD], 'taker');
+    expect(done).toMatchObject({ signed: true, submitted: true });
+    expect(done.txHash).toBe(done.id);
+    expect(holdings(maker)).toEqual({ lovelace: 50_000_000n, [ASSET_A]: 10n });
+    expect(holdings(taker)).toEqual({ lovelace: 50_000_000n, [ASSET_B]: 8n });
+  }, TIMEOUT_MS);
+
   it('throws the head\'s own reason for a transaction it cannot read, never answering as if it were taken', async () => {
     const { HeadProvider } = await import('../../lib/hydra-head.ts');
     const { KoiosProvider } = await import('@meshsdk/core');

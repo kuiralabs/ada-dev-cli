@@ -394,6 +394,18 @@ async function sign(args: Args): Promise<void> {
   const signed = await ctx.wallet.signTx(offer.tx, true);
   const completed = encodeOffer({ ...offer, tx: signed });
 
+  // --submit: sent at once, in this same run. The checks submit would repeat (expiry, coins unspent) were made just
+  // above, and a second process would pay the tool's start again: seconds on a slow machine.
+  if (hasFlag(args, 'submit')) {
+    const txHash = await sendSwap(ctx, signed);
+    if (json) {
+      writeJson({ offer: completed, id: resolveTxHash(signed), signed: true, submitted: true, txHash, youGave: effect.losses, youReceive: effect.gains });
+      return;
+    }
+    process.stdout.write(ok(`signed and submitted — ${emphasis(txHash)}`) + '\n');
+    return;
+  }
+
   if (json) {
     writeJson({
       offer: completed,
@@ -429,13 +441,24 @@ async function submit(args: Args): Promise<void> {
     .map((address) => ctx.provider.fetchAddressUTxOs(address)));
   assertCoinsUnspent(offer, parties.flat());
 
-  let txHash: string;
+  const txHash = await sendSwap(ctx, offer.tx);
+
+  if (json) {
+    writeJson({ submitted: true, txHash, network: offer.network,
+      maker: offer.maker, taker: offer.taker });
+    return;
+  }
+  process.stdout.write(ok(`swap submitted — ${emphasis(txHash)}`) + '\n');
+  process.stdout.write('\n  it needs one block to confirm — then: ada balance\n');
+}
+
+/** Submits a signed swap, naming the usual cause of a refusal (a missing signature) rather than the chain's wall of text. */
+async function sendSwap(ctx: Awaited<ReturnType<typeof openActive>>, tx: string): Promise<string> {
   try {
-    txHash = await ctx.wallet.submitTx(offer.tx);
+    return await ctx.wallet.submitTx(tx);
   } catch (err) {
+    if (err instanceof AdaError && err.code.startsWith('head_')) throw err;
     const message = err instanceof Error ? err.message : String(err);
-    // The most common cause is a missing second signature, which is worth naming
-    // rather than leaving as a wall of chain error.
     const missingWitness = /witness|signature|MissingVKey/i.test(message);
     throw new AdaError(
       missingWitness ? 'incomplete_signatures' : 'submit_failed',
@@ -446,14 +469,6 @@ async function submit(args: Args): Promise<void> {
       missingWitness ? 'the taker signs with: ada swap sign <offer> --yes' : undefined,
     );
   }
-
-  if (json) {
-    writeJson({ submitted: true, txHash, network: offer.network,
-      maker: offer.maker, taker: offer.taker });
-    return;
-  }
-  process.stdout.write(ok(`swap submitted — ${emphasis(txHash)}`) + '\n');
-  process.stdout.write('\n  it needs one block to confirm — then: ada balance\n');
 }
 
 // ── cancel ──────────────────────────────────────────────────────────────────
