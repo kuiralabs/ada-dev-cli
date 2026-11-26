@@ -157,6 +157,13 @@ export class HeadProvider implements IFetcher, ISubmitter {
     return false;
   }
 
+  /** The slot of the last point of the chain the head has seen; null for a head with no chain behind it (offline). */
+  async chainSlot(): Promise<number | null> {
+    const head = (await this.get(HEAD_PATHS.head)) as { contents?: { chainState?: { recordedAt?: { slot?: number } | null } } };
+    const slot = head.contents?.chainState?.recordedAt?.slot;
+    return typeof slot === 'number' ? slot : null;
+  }
+
   /** The head's state, as its node names it: Idle, Initial, Open, Closed, FanoutPossible or Final. */
   async state(): Promise<string> {
     const head = (await this.get(HEAD_PATHS.head)) as { tag?: string };

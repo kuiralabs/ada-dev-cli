@@ -20,7 +20,7 @@ import { usageError, AdaError } from '../lib/errors.ts';
 import { EXIT_CHAIN_REJECTED, EXIT_INVALID_ARGS } from '../lib/exit-codes.ts';
 import { openActive } from '../lib/active-wallet.ts';
 import { HeadProvider } from '../lib/hydra-head.ts';
-import { makeTxBuilder, meshNetworkName, withoutCostModelNoise, type ChainProvider } from '../lib/mesh.ts';
+import { assertHeadOnNetwork, makeTxBuilder, meshNetworkName, withoutCostModelNoise, type ChainProvider } from '../lib/mesh.ts';
 import { parseAssetSpec, totalOf } from './swap.ts';
 import { withMinValue } from '../lib/tx-common.ts';
 import { fields, heading, ok, warn } from '../ui/format.ts';
@@ -41,6 +41,7 @@ export default async function head(args: Args): Promise<void> {
   const chainArgs: Args = { ...args, flags: Object.fromEntries(Object.entries(args.flags).filter(([name]) => name !== 'head')) };
   const ctx = await openActive(chainArgs, flagValue(args, 'wallet'));
   const inHead = await new HeadProvider(url, ctx.provider as ChainProvider).load();
+  await assertHeadOnNetwork(inHead, ctx.network);
   const mine = await inHead.fetchAddressUTxOs(ctx.payment);
   const json = hasFlag(args, 'json');
 

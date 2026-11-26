@@ -8,7 +8,7 @@ import { MeshWallet, YaciProvider, BlockfrostProvider, KoiosProvider, MeshTxBuil
 import type { OfflineEvaluatorScalus } from '@meshsdk/core-cst';
 import { isConfigured, koiosBaseUrl, publicKoios, type NetworkName, type ResolvedNetwork } from './cli-config.ts';
 import { configError, networkError, AdaError } from './errors.ts';
-import { EXIT_INTERNAL } from './exit-codes.ts';
+import { EXIT_CONFIG, EXIT_INTERNAL, EXIT_NETWORK } from './exit-codes.ts';
 import { assertNotMainnet, unsealWallet, type StoredWallet } from './wallet-store.ts';
 import { dim } from '../ui/colors.ts';
 import { resolveSlotConfig, describeSlotConfig } from './slot-config.ts';
@@ -71,8 +71,36 @@ export function makeProvider(network: ResolvedNetwork, head?: string): Provider 
 /** The provider for this network, with a head's parameters read before anything is built in it. */
 export async function makeLoadedProvider(network: ResolvedNetwork, head?: string): Promise<Provider> {
   const provider = makeProvider(network, head);
-  if (provider instanceof HeadProvider) await provider.load();
+  if (provider instanceof HeadProvider) {
+    await provider.load();
+    await assertHeadOnNetwork(provider, network);
+  }
   return provider;
+}
+
+/** How far the head's last chain point may be from the network's tip: a day of preprod's one-second slots. */
+const HEAD_SLOT_TOLERANCE = 86_400;
+
+/**
+ * Refuses a head that follows another chain than `network`: its last chain point is nowhere near the network's tip.
+ * Every testnet's addresses look alike, so a head on preview read with --network preprod would otherwise answer, and
+ * an offer's validity, counted from preprod's slots, would mean nothing there. A head with no chain behind it is left be.
+ */
+export async function assertHeadOnNetwork(head: HeadProvider, network: ResolvedNetwork): Promise<void> {
+  const headSlot = await head.chainSlot();
+  if (headSlot === null) return;
+  let tip: ChainTip;
+  try {
+    tip = await fetchTip(head.chain);
+  } catch (err) {
+    // Mesh's devnet provider fails with "XMLHttpRequest is not defined" when no devnet answers, which names nothing.
+    const message = err instanceof Error ? err.message : String(err);
+    throw new AdaError('chain_unreachable', `could not read ${network.name}'s tip, which the head is checked against: ${message}`,
+      EXIT_NETWORK, network.isLocal ? 'start the devnet with: ada localnet up' : undefined);
+  }
+  if (tip.slot === null || Math.abs(tip.slot - headSlot) <= HEAD_SLOT_TOLERANCE) return;
+  throw new AdaError('head_other_network', `the head at ${head.url} follows another chain: it last saw slot ${headSlot}, and ${network.name} is at slot ${tip.slot}`,
+    EXIT_CONFIG, 'pass the --network the head runs on');
 }
 
 function makeChainProvider(network: ResolvedNetwork): ChainProvider {
