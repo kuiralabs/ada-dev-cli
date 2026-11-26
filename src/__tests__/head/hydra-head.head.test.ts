@@ -11,6 +11,9 @@
 //
 //   docker pull ghcr.io/cardano-scaling/hydra-node:2.4.2
 //   npm run test:head
+//
+// Deposits and withdrawals are not here: they need a head with a chain behind it (an offline head never answers a
+// withdrawal, having no chain to pay it out on). They were run live on preprod, 26 Nov.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
@@ -124,29 +127,50 @@ afterAll(() => {
 });
 
 describe('a swap inside a Hydra head', () => {
-  it('reads each wallet\'s coins from the head', () => {
+  it('reads each wallet\'s coins from the head, not the chain, where these fresh wallets hold nothing', () => {
     const balance = ada(['balance', '--head', HEAD], 'maker');
-    expect(JSON.stringify(balance)).toContain(ASSET_A);
-    expect(holdings(maker)).toEqual({ lovelace: 50_000_000n, [ASSET_A]: 10n });
+    expect(balance).toMatchObject({ address: maker, lovelace: '50000000', assets: [{ unit: ASSET_A, quantity: '10' }] });
   }, TIMEOUT_MS);
 
-  it('says the head is open and what the wallet holds in it', () => {
+  it('says the head is open and exactly what the wallet holds in it', () => {
     const status = ada(['head', 'status', '--head', HEAD], 'taker');
     expect(status).toMatchObject({ state: 'Open', address: taker, coins: 1 });
-    expect(status.holds).toEqual(expect.arrayContaining([{ unit: 'lovelace', quantity: '50000000' }, { unit: ASSET_B, quantity: '8' }]));
+    expect(status.holds).toEqual([{ unit: 'lovelace', quantity: '50000000' }, { unit: ASSET_B, quantity: '8' }]);
   }, TIMEOUT_MS);
+
+  let signedOffer = '';
 
   it('swaps the two assets exactly, the ADA untouched, with no fee', () => {
     const built = ada(['swap', 'build', '--with', taker, '--give', `${ASSET_A}:10`, '--want', `${ASSET_B}:8`, '--yes', '--head', HEAD], 'maker');
-    const inspected = ada(['swap', 'inspect', built.offer, '--head', HEAD], 'taker');
-    expect(JSON.stringify(inspected)).toContain(ASSET_A);
+    const before = ada(['swap', 'inspect', built.offer, '--head', HEAD], 'taker');
+    expect(before).toMatchObject({ takeable: true, spentCoins: [] });
     const signed = ada(['swap', 'sign', built.offer, '--yes', '--head', HEAD], 'taker');
     const submitted = ada(['swap', 'submit', signed.offer, '--head', HEAD], 'taker');
+    signedOffer = signed.offer;
 
     expect(submitted.txHash).toMatch(/^[0-9a-f]{64}$/);
     expect(submitted.txHash).toBe(signed.id);
     expect(holdings(maker)).toEqual({ lovelace: 50_000_000n, [ASSET_B]: 8n });
     expect(holdings(taker)).toEqual({ lovelace: 50_000_000n, [ASSET_A]: 10n });
+  }, TIMEOUT_MS);
+
+  it('reports a swap already taken as no longer takeable, its coins spent in the head', () => {
+    const after = ada(['swap', 'inspect', signedOffer, '--head', HEAD], 'taker');
+    expect(after.takeable).toBe(false);
+    expect(after.spentCoins).toHaveLength(2);
+  }, TIMEOUT_MS);
+
+  it('refuses to submit the same swap twice, the head keeping the coins it moved once', () => {
+    expect(refusal(['swap', 'submit', signedOffer, '--head', HEAD, '--wallet', 'taker'])).toMatchObject({ ok: false, code: 'offer_coins_spent' });
+    expect(holdings(taker)).toEqual({ lovelace: 50_000_000n, [ASSET_A]: 10n });
+  }, TIMEOUT_MS);
+
+  it('throws the head\'s own reason for a transaction it cannot read, never answering as if it were taken', async () => {
+    const { HeadProvider } = await import('../../lib/hydra-head.ts');
+    const { KoiosProvider } = await import('@meshsdk/core');
+    const head = new HeadProvider(HEAD, new KoiosProvider('preprod'), {});
+    // A transaction body with none of its required fields: the head's node cannot decode it, and says so in prose.
+    await expect(head.submitTx('84a0a0f5f6')).rejects.toMatchObject({ code: 'head_refused', message: expect.stringContaining('DecoderErrorDeserialiseFailure') });
   }, TIMEOUT_MS);
 
   it('is refused by a command that reads no wallet, rather than ignored', () => {

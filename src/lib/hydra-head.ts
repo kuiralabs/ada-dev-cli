@@ -129,9 +129,11 @@ export class HeadProvider implements IFetcher, ISubmitter {
       method: 'POST',
       body: JSON.stringify({ type: 'Tx ConwayEra', description: '', cborHex: tx }),
     });
-    const answer = (await response.json()) as SubmitAnswer;
+    const answer = (await response.json()) as SubmitAnswer | string;
     const { resolveTxHash } = await import('@meshsdk/core');
     const hash = resolveTxHash(tx);
+    // A transaction the head cannot even decode is answered in prose, with none of the four tags.
+    if (typeof answer === 'string') throw new AdaError('head_refused', `the head refused the transaction: ${answer.slice(0, 300)}`, EXIT_CHAIN_REJECTED);
     switch (answer.tag) {
       case 'SubmitTxConfirmed':
         return hash;
@@ -144,6 +146,9 @@ export class HeadProvider implements IFetcher, ISubmitter {
         if (await this.holdsOutputsOf(hash)) return hash;
         throw new AdaError('head_unconfirmed', 'the head took the transaction but did not confirm it in time', EXIT_NETWORK,
           `check the head's coins before submitting again: ada utxos --head ${this.url}`);
+      default:
+        // An answer of a kind this version does not know is never taken for a transaction in the head.
+        throw new AdaError('head_refused', `the head answered the transaction in a way this tool does not know: ${JSON.stringify(answer).slice(0, 300)}`, EXIT_CHAIN_REJECTED);
     }
   }
 
