@@ -194,7 +194,10 @@ export class HeadProvider implements IFetcher, ISubmitter {
       body: JSON.stringify({ type: 'Tx ConwayEra', description: '', cborHex: signedTx }),
     });
     const answer = (await response.json()) as { tag?: string };
-    if (answer.tag !== 'TransactionSubmitted') throw new AdaError('head_refused', `the head's node did not submit it: ${JSON.stringify(answer).slice(0, 300)}`, EXIT_CHAIN_REJECTED);
+    if (answer.tag !== 'TransactionSubmitted') {
+      const said = JSON.stringify(answer);
+      throw new AdaError('head_refused', `the head's node did not submit it: ${said.slice(0, 300)}`, EXIT_CHAIN_REJECTED, undefined, spentInputsIn(said).join(','));
+    }
     const { resolveTxHash } = await import('@meshsdk/core');
     return resolveTxHash(signedTx);
   }
@@ -232,6 +235,15 @@ export class HeadProvider implements IFetcher, ISubmitter {
     }
     return response;
   }
+}
+
+/** The inputs a chain's refusal names as already spent (BadInputsUTxO), as `<tx hash>#<index>`. */
+export function spentInputsIn(refusal: string): string[] {
+  const bad = refusal.indexOf('BadInputsUTxO');
+  if (bad < 0) return [];
+  const end = refusal.indexOf('ConwayUtxowFailure', bad + 1);
+  const part = refusal.slice(bad, end < 0 ? undefined : end);
+  return [...part.matchAll(/unTxId = SafeHash \\?"([0-9a-f]{64})\\?"\}\) \(TxIx \{unTxIx = (\d+)\}/g)].map((m) => `${m[1]}#${m[2]}`);
 }
 
 /** What a head cannot answer, since it keeps only its current coins. */

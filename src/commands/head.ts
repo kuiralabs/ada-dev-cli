@@ -17,7 +17,7 @@ import type { Args } from '../lib/argv.ts';
 import { flagValue, hasFlag } from '../lib/argv.ts';
 import { writeJson } from '../lib/json-output.ts';
 import { usageError, AdaError } from '../lib/errors.ts';
-import { EXIT_CHAIN_REJECTED } from '../lib/exit-codes.ts';
+import { EXIT_CHAIN_REJECTED, EXIT_INVALID_ARGS } from '../lib/exit-codes.ts';
 import { openActive } from '../lib/active-wallet.ts';
 import { HeadProvider } from '../lib/hydra-head.ts';
 import { makeTxBuilder, meshNetworkName, withoutCostModelNoise, type ChainProvider } from '../lib/mesh.ts';
@@ -84,8 +84,16 @@ async function deposit(args: Args, ctx: Context, inHead: HeadProvider, json: boo
   if (!giveSpec) throw usageError('head deposit needs --give', 'example: ada head deposit --head <url> --give 20ADA');
   // Exactly what is asked goes in, with the ADA the ledger requires beside an asset; the rest of the coins it is taken
   // from comes back on the chain.
+  const asked = parseAssetSpec(giveSpec);
+  const problem = depositProblem(asked);
+  if (problem) throw new AdaError('deposit_invalid', problem, EXIT_INVALID_ARGS);
+  const onlyAda = asked.every((a) => a.unit === 'lovelace');
   const params = await ctx.provider.fetchProtocolParameters();
-  let goesIn = withMinValue(ctx.payment, parseAssetSpec(giveSpec), params.coinsPerUtxoSize);
+  let goesIn = withMinValue(ctx.payment, asked, params.coinsPerUtxoSize);
+  // ADA beside an asset is the ledger's to require; an amount of ADA on its own is the owner's, never raised.
+  if (onlyAda && goesIn.adaAttached > 0n) {
+    throw new AdaError('deposit_too_low', `a deposit of ADA alone must be at least ${lovelaceOf(goesIn.amount)} lovelace, the least a coin may hold`, EXIT_INVALID_ARGS);
+  }
   let coins = coinsCovering(await ctx.wallet.getUtxos(), goesIn.amount);
   if (!hasFlag(args, 'yes')) {
     if (json) return writeJson({ dryRun: true, coins: coins.map(ref), deposits: goesIn.amount, adaAttached: goesIn.adaAttached.toString() });
@@ -94,15 +102,17 @@ async function deposit(args: Args, ctx: Context, inHead: HeadProvider, json: boo
     return;
   }
   let draft = await inHead.draftDeposit(coins, blueprintOf(ctx, inHead, coins, goesIn.amount), ctx.payment);
+  if (typeof draft !== 'string' && onlyAda) {
+    throw new AdaError('deposit_too_low', `the head takes a deposit of at least ${draft.tooLow} lovelace`, EXIT_INVALID_ARGS);
+  }
   if (typeof draft !== 'string') {
-    // Asked once more with the ADA raised to the head's own floor, which the result reports.
+    // Asked once more with the ADA beside the asset raised to the head's own floor, which the result reports.
     goesIn = { amount: withLovelace(goesIn.amount, draft.tooLow), adaAttached: goesIn.adaAttached + draft.tooLow - lovelaceOf(goesIn.amount) };
     coins = coinsCovering(await ctx.wallet.getUtxos(), goesIn.amount);
     draft = await inHead.draftDeposit(coins, blueprintOf(ctx, inHead, coins, goesIn.amount), ctx.payment);
     if (typeof draft !== 'string') throw new AdaError('head_refused', `the head refused the deposit as too low, even at ${draft.tooLow} lovelace`, EXIT_CHAIN_REJECTED);
   }
-  const signed = await ctx.wallet.signTx(draft, true);
-  const txHash = await inHead.submitOnChain(signed);
+  const txHash = await submitDeposit(ctx, inHead, coins, goesIn.amount, draft);
   if (json) return writeJson({ deposited: true, txHash, coins: coins.map(ref), deposits: goesIn.amount, adaAttached: goesIn.adaAttached.toString(), next: 'the head holds it once the chain settles the deposit and its deposit period passes: ada head status --head <url>' });
   process.stdout.write(ok(`deposit submitted — ${txHash}`) + '\n');
 }
@@ -128,6 +138,41 @@ async function withdraw(args: Args, ctx: Context, inHead: HeadProvider, mine: UT
   const id = resolveTxHash(signed);
   if (json) return writeJson({ withdrawing: true, id, coins: mine.map(ref), withdraws: moves, next: 'the head pays them out on the chain: ada balance' });
   process.stdout.write(ok(`withdrawal asked — ${id}`) + '\n');
+}
+
+/** How many times a deposit is drafted again when the operator's fee coin it used was spent meanwhile. */
+const DEPOSIT_TRIES = 3;
+/** How long to wait before drafting again: about a block on preprod. */
+const DEPOSIT_RETRY_MS = 25_000;
+
+/**
+ * Signs and submits a drafted deposit. The head co-funds each deposit from one fee coin of its operator, and drafts the
+ * next with the same coin before the chain has settled the last: the chain then refuses the second as spending a coin
+ * already spent (live on preprod, 26 Nov). That coin is the operator's, not this wallet's, so the deposit is drafted
+ * again after a block, up to DEPOSIT_TRIES times; a coin of this wallet's already spent is a real refusal.
+ */
+async function submitDeposit(ctx: Context, inHead: HeadProvider, coins: readonly UTxO[], goesIn: Array<{ unit: string; quantity: string }>, first: string): Promise<string> {
+  const ours = new Set(coins.map(ref));
+  let draft = first;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await inHead.submitOnChain(await ctx.wallet.signTx(draft, true));
+    } catch (error) {
+      const spent = error instanceof AdaError && error.code === 'head_refused' ? (error.detail ?? '').split(',').filter(Boolean) : [];
+      const operatorsOnly = spent.length > 0 && spent.every((input) => !ours.has(input));
+      if (!operatorsOnly || attempt >= DEPOSIT_TRIES) throw error;
+      await new Promise((resolve) => setTimeout(resolve, DEPOSIT_RETRY_MS));
+      const again = await inHead.draftDeposit(coins, blueprintOf(ctx, inHead, coins, goesIn), ctx.payment);
+      if (typeof again !== 'string') throw error;
+      draft = again;
+    }
+  }
+}
+
+/** Why a deposit asks for nothing that can go into a head, or null: every amount it names must be more than zero. */
+export function depositProblem(asked: ReadonlyArray<{ unit: string; quantity: string }>): string | null {
+  const nothing = asked.filter((a) => BigInt(a.quantity) <= 0n).map((a) => (a.unit === 'lovelace' ? 'ADA' : a.unit));
+  return nothing.length === 0 ? null : `a deposit moves something: ${nothing.join(', ')} is asked for as nothing`;
 }
 
 /** The deposit's blueprint: the coins it takes, and one output to the wallet of exactly what goes in; unbalanced, with no fee. */
