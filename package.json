@@ -1,7 +1,7 @@
 {
   "name": "ada-dev-cli",
-  "version": "0.1.0-rc.0",
-  "description": "Cardano development CLI \u2014 local devnet, wallets, balances, transfers, native assets and atomic swaps from one command surface. Testnets only.",
+  "version": "0.1.0-rc.1",
+  "description": "Cardano development CLI — local devnet, wallets, balances, transfers, native assets and atomic swaps from one command surface. Testnets only.",
   "type": "module",
   "license": "Apache-2.0",
   "author": "nel349",
