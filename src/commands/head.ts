@@ -116,10 +116,11 @@ async function withdraw(args: Args, ctx: Context, inHead: HeadProvider, mine: UT
       + fields(moves.map((a): [string, string] => [a.unit, a.quantity])) + '\n');
     return;
   }
-  // One output, to the wallet itself, of everything it holds in the head: the head's rules charge no fee.
+  // One output, to the wallet itself, of everything it holds in the head: the change, since the head's rules charge
+  // no fee. An explicit output of it all left the builder no change and it refused ("UTxO Fully Depleted").
   const builder = makeTxBuilder(inHead);
   for (const coin of mine) builder.txIn(coin.input.txHash, coin.input.outputIndex, coin.output.amount, coin.output.address);
-  builder.txOut(ctx.payment, moves).changeAddress(ctx.payment).setNetwork(meshNetworkName(ctx.network.name));
+  builder.changeAddress(ctx.payment).setNetwork(meshNetworkName(ctx.network.name));
   const unsigned = await withoutCostModelNoise(() => builder.complete());
   const signed = await ctx.wallet.signTx(unsigned, true);
   await inHead.withdraw(signed);
