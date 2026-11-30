@@ -72,6 +72,7 @@ const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
   localnet: ['block-time', 'yes'],
   manual: [],
   params: [],
+  serve: [],
   slot: [],
   status: [],
   swap: ['expires-in', 'give', 'offer', 'submit', 'want', 'with', 'yes'],

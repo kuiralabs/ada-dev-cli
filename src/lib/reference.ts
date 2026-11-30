@@ -120,6 +120,19 @@ export const COMMANDS: CommandDoc[] = [
     ],
   },
   {
+    name: 'serve',
+    usage: 'ada serve',
+    summary: 'Run commands one after another in one process that stays up',
+    implemented: true,
+    detail:
+      'Reads one request per line on stdin, `{"id": 1, "argv": ["balance", "--wallet", "alice"], "env": {...}, "cwd": "/path"}`, '
+      + 'and answers each on stdout as `{"serve": 1, "id": 1, "document": {...}}`, the document the same command prints with `--json`. '
+      + '`env` is the whole environment for that command alone and `cwd` its folder, as a separate run would get them. '
+      + 'Requests run one at a time, in order. A program running many commands pays the CLI\'s start once instead of on every call. '
+      + 'Only lines carrying `"serve"` are answers. Not served: `serve` itself, `wallet import` (it reads stdin) and `--help`.',
+    examples: ['ada serve'],
+  },
+  {
     name: 'tip', usage: 'ada tip', summary: 'Current chain tip', implemented: true,
     examples: ['ada tip', 'ada tip --network preprod --json'],
   },

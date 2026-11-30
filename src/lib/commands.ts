@@ -36,6 +36,7 @@ export const COMMAND_LOADERS: Record<string, CommandLoader> = {
   config: () => import('../commands/config.ts'),
   help: () => import('../commands/help.ts'),
   manual: () => import('../commands/manual.ts'),
+  serve: () => import('../commands/serve.ts'),
 };
 
 export const commandNames = (): string[] => Object.keys(COMMAND_LOADERS).sort();

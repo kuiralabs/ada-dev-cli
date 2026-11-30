@@ -103,6 +103,7 @@ Aiken validators, from compiling one to spending what it guards.
 | `ada contract mint` | Mint or burn under a Plutus policy; a negative quantity burns |
 | `ada dev` | Watch `.ak` sources, rebuild on save, and warn when the address moves |
 | `ada tx status` | Where a transaction got to: on-chain, queued in the mempool, or gone |
+| `ada serve` | Run commands one after another in one process that stays up: one JSON request per line on stdin, each answered on stdout with the document `--json` prints, so a program running many commands pays the CLI's start once |
 
 Run `ada help --json` for the current list — it marks which commands are implemented, and
 `ada help <command>` lists every flag that command takes.
