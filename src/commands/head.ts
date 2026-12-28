@@ -1,18 +1,3 @@
-// A wallet's coins in and out of a Hydra head.
-//
-//   status    the head's state, and the wallet's coins in it
-//   deposit   coins of the chain into the head: the head drafts the deposit,
-//             the wallet signs it and submits it on the chain
-//   withdraw  every coin the wallet holds in the head back to its address on
-//             the chain: the wallet signs a transaction in the head paying them
-//             to itself, and the head pays its outputs out on the chain
-//
-// Inside the head, everything else is the ordinary commands with `--head`:
-// balance, utxos, transfer, asset send and swap.
-//
-// Each of deposit and withdraw shows what it would do, and does it only with
-// `--yes`, as every command that spends does here.
-
 import type { Args } from '../lib/argv.ts';
 import { flagValue, hasFlag } from '../lib/argv.ts';
 import { writeJson } from '../lib/json-output.ts';
@@ -37,7 +22,7 @@ export default async function head(args: Args): Promise<void> {
   }
   const url = flagValue(args, 'head');
   if (!url) throw usageError(`head ${sub} needs --head <url>`, 'the address of the head\'s node, or of the proxy in front of it');
-  // The wallet as it stands on the chain; the head beside it.
+  // Strip --head so openActive opens the L1 chain provider; the head provider is constructed alongside it.
   const chainArgs: Args = { ...args, flags: Object.fromEntries(Object.entries(args.flags).filter(([name]) => name !== 'head')) };
   const ctx = await openActive(chainArgs, flagValue(args, 'wallet'));
   const inHead = await new HeadProvider(url, ctx.provider as ChainProvider).load();
@@ -63,7 +48,7 @@ export default async function head(args: Args): Promise<void> {
 
 type Context = Awaited<ReturnType<typeof openActive>>;
 
-/** Coins of the chain covering what is asked, each taken whole: a deposit moves coins, not parts of them. */
+/** Selects whole UTxOs covering `wanted` to fund a deposit blueprint. */
 export function coinsCovering(coins: readonly UTxO[], wanted: ReadonlyArray<{ unit: string; quantity: string }>): UTxO[] {
   const need = new Map(wanted.map((a) => [a.unit, BigInt(a.quantity)]));
   const chosen: UTxO[] = [];
@@ -83,8 +68,6 @@ export function coinsCovering(coins: readonly UTxO[], wanted: ReadonlyArray<{ un
 async function deposit(args: Args, ctx: Context, inHead: HeadProvider, json: boolean): Promise<void> {
   const giveSpec = flagValue(args, 'give');
   if (!giveSpec) throw usageError('head deposit needs --give', 'example: ada head deposit --head <url> --give 20ADA');
-  // Exactly what is asked goes in, with the ADA the ledger requires beside an asset; the rest of the coins it is taken
-  // from comes back on the chain.
   const asked = parseAssetSpec(giveSpec);
   const problem = depositProblem(asked);
   if (problem) throw new AdaError('deposit_invalid', problem, EXIT_INVALID_ARGS);
@@ -141,16 +124,14 @@ async function withdraw(args: Args, ctx: Context, inHead: HeadProvider, mine: UT
   process.stdout.write(ok(`withdrawal asked — ${id}`) + '\n');
 }
 
-/** How many times a deposit is drafted again when the operator's fee coin it used was spent meanwhile. */
 const DEPOSIT_TRIES = 3;
-/** How long to wait before drafting again: about a block on preprod. */
+// ~1 block on preprod
 const DEPOSIT_RETRY_MS = 25_000;
 
 /**
- * Signs and submits a drafted deposit. The head co-funds each deposit from one fee coin of its operator, and drafts the
- * next with the same coin before the chain has settled the last: the chain then refuses the second as spending a coin
- * already spent (live on preprod, 26 Nov). That coin is the operator's, not this wallet's, so the deposit is drafted
- * again after a block, up to DEPOSIT_TRIES times; a coin of this wallet's already spent is a real refusal.
+ * Signs and submits a drafted deposit. The head co-funds deposits from an operator fee UTxO and may reuse it across
+ * concurrent drafts before L1 settles, causing a BadInputsUTxO refusal. If only non-wallet inputs were spent, wait
+ * and re-draft up to DEPOSIT_TRIES times; if one of this wallet's coins was spent, rethrow.
  */
 async function submitDeposit(ctx: Context, inHead: HeadProvider, coins: readonly UTxO[], goesIn: Array<{ unit: string; quantity: string }>, first: string): Promise<string> {
   const ours = new Set(coins.map(ref));
@@ -186,7 +167,6 @@ function blueprintOf(ctx: Context, inHead: HeadProvider, coins: readonly UTxO[],
 const lovelaceOf = (assets: ReadonlyArray<{ unit: string; quantity: string }>): bigint =>
   assets.filter((a) => a.unit === 'lovelace').reduce((total, a) => total + BigInt(a.quantity), 0n);
 
-/** The same assets with their ADA set to `lovelace`. */
 function withLovelace(assets: ReadonlyArray<{ unit: string; quantity: string }>, lovelace: bigint): Array<{ unit: string; quantity: string }> {
   return [{ unit: 'lovelace', quantity: lovelace.toString() }, ...assets.filter((a) => a.unit !== 'lovelace')];
 }

@@ -68,10 +68,9 @@ export interface WatchingContext {
 }
 
 /**
- * The wallet this command reads about, without opening its key: the address
- * recorded for this network when there is one, so an encrypted wallet needs no
- * passphrase and an agent's home reads an offer beside a running proof. The key
- * is opened only to derive an address not yet recorded, which records it.
+ * Opens a read-only wallet context using the recorded address for this network,
+ * avoiding decryption/passphrase prompts. Falls back to `openActive` (which
+ * derives and records the address) if none is cached yet.
  */
 export async function openWatching(args: Args, explicitName?: string): Promise<WatchingContext> {
   const config = loadConfig();

@@ -1,15 +1,4 @@
-// An offer's expiry, chosen by its maker, enforced by the chain itself.
-//
-// Before 22 Nov 2026 the expiry was only the offer's description: this tool
-// refused an old offer, yet its transaction carried no validity end, so the
-// chain accepted it from anyone who signed it with another tool. The second
-// test is the one that would have failed then: a fully signed offer, sent
-// straight to the chain after its expiry, without this tool's own checks.
-//
-// Two wallets, both funded: the maker (ADA_TEST_WALLET, or the active one) and
-// the taker (ADA_TEST_TAKER). No funds move: one offer is only built and read,
-// the other is refused by the chain.
-//
+// Needs two funded wallets (ADA_TEST_WALLET or active, and ADA_TEST_TAKER); no funds move:
 //   ADA_TEST_NETWORK=preprod ADA_TEST_WALLET=preprod-test ADA_TEST_TAKER=preprod-test2 \
 //     npx vitest run src/__tests__/devnet/swap-expiry.chain.test.ts
 
@@ -51,7 +40,6 @@ describe(`a swap offer's expiry, against a live chain (${NETWORK})`, () => {
     expect(end! - before).toBeGreaterThanOrEqual(3_600);
     expect(end! - before).toBeLessThan(3_600 + 120);
 
-    // The taker reads the expiry from the transaction, not from the offer's claim.
     const seen = ada(['swap', 'inspect', built.offer, '--wallet', TAKER]);
     expect(seen.code ?? 'ok', seen.message ?? '').toBe('ok');
     expect(seen.validUntilSlot).toBe(end);
@@ -70,14 +58,11 @@ describe(`a swap offer's expiry, against a live chain (${NETWORK})`, () => {
     expect(signed.code ?? 'ok', signed.message ?? '').toBe('ok');
     const end = validUntilSlot(decodeOffer(signed.offer).tx)!;
 
-    // Wait until the chain's own slot has reached the end.
     while (tipSlot() < end) await new Promise((r) => setTimeout(r, SETTLE_MS));
 
-    // This tool refuses it…
     const viaTool = ada(['swap', 'submit', signed.offer]);
     expect(viaTool.code).toBe('offer_expired');
 
-    // …and so does the chain, sent the fully signed transaction directly.
     const provider = makeProvider(resolveNetwork(loadConfig(), NETWORK));
     const refusal = await provider.submitTx(decodeOffer(signed.offer).tx).then(
       (hash) => `accepted as ${hash}`,

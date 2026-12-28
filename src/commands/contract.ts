@@ -605,10 +605,7 @@ async function scriptlessValidity(args: Args, ctx: ActiveContext): Promise<Valid
   return (await anchorValidity(flags, ctx)).validity;
 }
 
-/**
- * Refuses the flags only a validator reads, where none runs. It reads the
- * arguments alone, so a mistyped command is refused before any chain is asked.
- */
+/** Refuses validator-only flags using args alone, before any chain call. */
 function refuseScriptOnlyFlags(args: Args): void {
   for (const [flag, why] of [
     ['read-only', 'reference inputs are read by a validator, and none runs here'],

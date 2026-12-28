@@ -131,8 +131,8 @@ const BLOCKFROST_NETWORKS: readonly NetworkName[] = ['mainnet', 'preprod', 'prev
 /**
  * A Koios at a configured address. MeshJS's address form always sends
  * `Authorization: Bearer <token>`, which is `Bearer undefined` without one, and
- * Koios refuses that with 403 where it answers no header at all (checked on
- * DijkstraNet's Koios, 22 Nov 2026). So the header carries the token, or goes.
+ * Koios refuses that with 403 where it answers no header at all. So the header
+ * carries the token, or goes.
  */
 export function configuredKoios(baseUrl: string, token: string | undefined): KoiosProvider {
   const provider = new KoiosProvider(baseUrl);

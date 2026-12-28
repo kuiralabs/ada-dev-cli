@@ -1,12 +1,4 @@
-// Reading an offer opens no key. An agent's home reads offers beside a running
-// proof and holds its passphrase only for what signs, so `swap inspect` reads
-// the wallet's recorded address instead of decrypting it; `sign` still needs
-// the passphrase. Before 22 Nov 2026 inspect opened the key, so an encrypted
-// wallet without ADA_WALLET_PASSPHRASE could not read an offer at all.
-//
-// A throwaway HOME holds a new encrypted wallet; the offer is a live one from
-// ADA_TEST_WALLET, built and never signed by anyone else.
-//
+// Uses a throwaway HOME and a live offer that is never submitted (no funds move):
 //   ADA_TEST_NETWORK=preprod ADA_TEST_WALLET=preprod-test ADA_TEST_TAKER=preprod-test2 \
 //     npx vitest run src/__tests__/devnet/swap-inspect-locked.chain.test.ts
 
@@ -25,7 +17,6 @@ const home = mkdtempSync(join(tmpdir(), 'ada-locked-'));
 afterAll(() => rmSync(home, { recursive: true, force: true }));
 const passphrase = randomBytes(24).toString('hex');
 
-/** The CLI under the throwaway HOME, with or without the passphrase. */
 function adaLocked(args: string[], withPassphrase: boolean): Record<string, any> {
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
   delete env.ADA_WALLET_PASSPHRASE;

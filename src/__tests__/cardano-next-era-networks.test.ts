@@ -1,9 +1,3 @@
-// DijkstraNet and MusashiNet, the public networks already running Cardano's next
-// era (Dijkstra; MusashiNet with Leios on it). Each is named, read through the
-// chain service that serves it, and timed from its own genesis; one no public
-// service serves is refused with how to configure one, never read from another
-// network's service.
-
 import { describe, it, expect, afterEach } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -14,9 +8,9 @@ import { AdaError } from '../lib/errors.ts';
 
 const config = (over: Partial<AdaConfig> = {}): AdaConfig => ({ network: 'devnet', endpoints: {}, ...over });
 
-// The fields DijkstraNet's Koios answered for /genesis on 22 Nov 2026, as it sends them (numbers as text, start in seconds).
+// Real DijkstraNet Koios /genesis payload (numbers as strings, systemstart in seconds).
 const DIJKSTRA_GENESIS = [{ networkmagic: '6', networkid: 'Testnet', epochlength: '86400', systemstart: 1792281600, slotlength: '1' }];
-// Its tip at the same time: slot 3,058,037 began at 1795339637.
+// Matching tip for DIJKSTRA_GENESIS.
 const DIJKSTRA_TIP = { slot: 3058037, time: 1795339637 };
 
 let server: Server | undefined;
@@ -25,7 +19,6 @@ afterEach(async () => {
   server = undefined;
 });
 
-/** A real HTTP service on this machine answering `/genesis` with `body`, as a Koios does. */
 async function koiosServing(body: unknown, status = 200): Promise<string> {
   server = createServer((req, res) => {
     res.writeHead(req.url === '/api/v1/genesis' ? status : 404, { 'content-type': 'application/json' });
@@ -68,7 +61,7 @@ describe('a configured Koios', () => {
   const authOf = (provider: unknown) =>
     (provider as { _axiosInstance: { defaults: { headers: Record<string, unknown> } } })._axiosInstance.defaults.headers.Authorization;
 
-  // Koios answered 403 to `Bearer undefined` and `Bearer ` and 200 to no header (DijkstraNet's, 22 Nov 2026).
+  // Koios rejects `Bearer undefined` and `Bearer ` with 403; omitting the header returns 200.
   it('sends no Authorization header without a token, instead of MeshJS\'s "Bearer undefined"', () => {
     expect(authOf(configuredKoios('https://dijkstra.koios.rest/api/v1', undefined))).toBeUndefined();
     expect(authOf(configuredKoios('https://dijkstra.koios.rest/api/v1', ''))).toBeUndefined();

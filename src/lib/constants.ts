@@ -47,15 +47,12 @@ export const KOIOS_ENDPOINTS = {
 } as const;
 
 /**
- * Cardano's public networks, beyond what MeshJS knows by name.
+ * Cardano's public networks.
  *
- * `koios` is the Koios network that serves it by default; absent means no public
- * Koios serves it, so its chain-service address must be configured. `magic` is the
- * network magic. A faucet is listed only where the network publishes one.
- *
- * DijkstraNet and MusashiNet already run Cardano's next era (Dijkstra, protocol
- * 12); MusashiNet runs Leios on it, and is respun every couple of weeks, so its
- * timing is always read from the chain, never kept here.
+ * `koios`: default public Koios subdomain; omitted when no public Koios serves
+ * the network (requiring a configured endpoint). `faucetUrl`: omitted where no
+ * public faucet exists. MusashiNet is respun frequently, so its slot timing is
+ * always read from genesis rather than kept here.
  */
 export const PUBLIC_NETWORKS = {
   preprod: { koios: 'preprod', magic: 1 },

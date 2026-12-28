@@ -122,17 +122,9 @@ export async function netEffectFor(
 }
 
 /**
- * Check the offer's description against what the transaction does.
- *
- * Returns the discrepancies rather than throwing, so `inspect` can show every
- * problem at once while `sign` refuses on any.
- */
-/**
- * The last slot the offer's transaction is valid in, read from the transaction
- * itself: the chain refuses it after this, whatever the offer's description
- * says. Undefined when the transaction carries no end, which an offer built
- * before the end was set does not; such an offer stays signable on chain until
- * one of its coins is spent.
+ * Returns the transaction's validity-end slot (`ttl`), or `undefined` when the
+ * transaction carries none (in which case the chain accepts it until one of its
+ * inputs is spent).
  */
 export function validUntilSlot(txHex: string): number | undefined {
   let ttl;
@@ -185,6 +177,12 @@ export function spentCoins(
     .map((ref) => ({ ref }));
 }
 
+/**
+ * Check the offer's description against what the transaction does.
+ *
+ * Returns the discrepancies rather than throwing, so `inspect` can show every
+ * problem at once while `sign` refuses on any.
+ */
 export function claimMismatches(offer: SwapOffer, takerEffect: NetEffect): string[] {
   const problems: string[] = [];
 

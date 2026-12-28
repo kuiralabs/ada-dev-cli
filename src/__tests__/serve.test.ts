@@ -1,7 +1,3 @@
-// ada serve, as a program driving it sees it: the CLI started once, commands sent one per line, each answered with the
-// document a separate `ada … --json` run prints, in that run's own environment and folder. Real processes and real
-// wallets in throwaway home folders; nothing here touches a network.
-
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -22,7 +18,6 @@ function envFor(home: string): Record<string, string> {
   return { ...process.env, HOME: home, ADA_WALLET_PASSPHRASE: '' } as Record<string, string>;
 }
 
-/** A separate run, as a program runs the CLI today: its JSON document, whether it succeeded or refused. */
 function separately(args: string[], home: string): Record<string, unknown> {
   try {
     return JSON.parse(execFileSync('npx', ['tsx', CLI, ...args, '--json'], {
@@ -38,7 +33,6 @@ let server: ChildProcessWithoutNullStreams;
 const answers: Record<string, unknown>[] = [];
 const waiters: ((line: Record<string, unknown>) => void)[] = [];
 
-/** The next line serve writes that carries "serve", skipping anything else on stdout. */
 function nextAnswer(): Promise<Record<string, unknown>> {
   const ready = answers.shift();
   if (ready) return Promise.resolve(ready);
@@ -87,7 +81,6 @@ describe('ada serve', () => {
     const own = (await ask({ id: 'own', argv: ['wallet', 'list'] })).document as { wallets: { name: string }[] };
     expect(a.wallets.map((each) => each.name)).toEqual(['alice']);
     expect(b.wallets.map((each) => each.name)).toEqual(['bob']);
-    // No env given: the server's own, untouched by the two before.
     expect(own.wallets).toEqual([]);
   }, TIMEOUT_MS);
 
@@ -103,7 +96,6 @@ describe('ada serve', () => {
   it('keeps serving after a command fails, a request is malformed, or names no command', async () => {
     const failed = (await ask({ id: 2, argv: ['wallet', 'info', 'nobody'], env: envFor(homeA) })).document as { ok: boolean };
     expect(failed.ok).toBe(false);
-    // The same refusal a separate run gives, code and message alike.
     expect(failed).toEqual(separately(['wallet', 'info', 'nobody'], homeA));
     server.stdin.write('not json\n');
     expect(await nextAnswer()).toMatchObject({ id: null, document: { ok: false, code: 'bad_request' } });

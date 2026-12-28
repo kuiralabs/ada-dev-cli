@@ -1,28 +1,16 @@
-// A Hydra head, standing in for the chain.
-//
-// A head is a small ledger that a few parties keep between themselves and settle
-// on Cardano when they close it. Its node answers the four things a wallet asks of
-// a chain: the coins an address holds, the protocol parameters, a submit, and the
-// time. So with `--head <url>`, balance, utxos, transfer, asset send and swap work
-// inside a head exactly as on the chain, built and signed by the same code, which
-// is the point: nothing here builds a transaction.
-//
-// The head's API has no authentication of its own, so whoever runs one in front of
-// others puts it behind a proxy that needs credentials. Those come from the
-// environment, ADA_HEAD_HEADERS, as a JSON object of request headers: never from
-// an argument, because command lines land in shell history and process listings.
+// IFetcher/ISubmitter adapter over hydra-node's HTTP API; delegates slot time to
+// the underlying L1 chain and builds no transactions here.
 
 import type { AccountInfo, Asset, IFetcher, ISubmitter, Protocol, TransactionInfo, UTxO } from '@meshsdk/common';
 import type { BlockfrostProvider, KoiosProvider, YaciProvider } from '@meshsdk/core';
 import { AdaError } from './errors.ts';
 import { EXIT_CHAIN_REJECTED, EXIT_CONFIG, EXIT_NETWORK } from './exit-codes.ts';
 
-/** The environment variable that carries the head proxy's credentials. */
+/** Env var holding JSON request headers for an authenticating proxy in front of hydra-node (kept out of argv to avoid shell history/ps). */
 export const HEAD_HEADERS_ENV = 'ADA_HEAD_HEADERS';
 
-/** How long one request to the head may take. A submit waits for the head to confirm, which takes about a second. */
+// Submits block waiting for snapshot confirmation.
 const HEAD_REQUEST_TIMEOUT_MS = 30_000;
-/** How long a taken transaction may wait for a snapshot to confirm it, and how often its outputs are looked for. */
 const HEAD_CONFIRM_TIMEOUT_MS = 30_000;
 const HEAD_CONFIRM_POLL_MS = 250;
 
@@ -47,7 +35,6 @@ interface HeadTxOut {
   referenceScript?: unknown;
 }
 
-/** The answers hydra-node gives a submit. Only the first means the transaction is in the head. */
 type SubmitAnswer =
   | { tag: 'SubmitTxConfirmed'; snapshotNumber: number }
   | { tag: 'SubmitTxSubmitted' }
@@ -74,7 +61,6 @@ export class HeadProvider implements IFetcher, ISubmitter {
     return this;
   }
 
-  /** The head's ledger parameters, as `load()` read them. */
   get parameters(): Protocol {
     if (this.loaded === undefined) throw new AdaError('head_not_loaded', 'the head\'s parameters were not read before a transaction was built', EXIT_CONFIG);
     return this.loaded;
@@ -147,12 +133,10 @@ export class HeadProvider implements IFetcher, ISubmitter {
         throw new AdaError('head_unconfirmed', 'the head took the transaction but did not confirm it in time', EXIT_NETWORK,
           `check the head's coins before submitting again: ada utxos --head ${this.url}`);
       default:
-        // An answer of a kind this version does not know is never taken for a transaction in the head.
         throw new AdaError('head_refused', `the head answered the transaction in a way this tool does not know: ${JSON.stringify(answer).slice(0, 300)}`, EXIT_CHAIN_REJECTED);
     }
   }
 
-  /** Whether a snapshot holds the outputs of this transaction, asked until HEAD_CONFIRM_TIMEOUT_MS has passed. */
   private async holdsOutputsOf(hash: string): Promise<boolean> {
     const deadline = Date.now() + HEAD_CONFIRM_TIMEOUT_MS;
     while (Date.now() < deadline) {
@@ -239,7 +223,7 @@ export class HeadProvider implements IFetcher, ISubmitter {
       const message = err instanceof Error ? err.message : String(err);
       throw new AdaError('head_unreachable', `could not reach the head at ${this.url}: ${message}`, EXIT_NETWORK);
     }
-    // A submit answers 400 and 503 with a reason the caller needs, so those bodies are read, not refused here.
+    // transaction, submitOnChain, and commit return structured 400/503 error bodies that callers inspect.
     if (!response.ok && !((path === HEAD_PATHS.transaction || path === HEAD_PATHS.submitOnChain || path === HEAD_PATHS.commit) && (response.status === 400 || response.status === 503))) {
       const text = (await response.text()).slice(0, 300);
       throw new AdaError('head_refused', `the head at ${this.url} answered ${response.status}: ${text}`, EXIT_NETWORK,
@@ -258,12 +242,10 @@ export function spentInputsIn(refusal: string): string[] {
   return [...part.matchAll(/unTxId = SafeHash \\?"([0-9a-f]{64})\\?"\}\) \(TxIx \{unTxIx = (\d+)\}/g)].map((m) => `${m[1]}#${m[2]}`);
 }
 
-/** What a head cannot answer, since it keeps only its current coins. */
 function notInHead(what: string): AdaError {
   return new AdaError('not_in_head', `a Hydra head keeps no record of ${what}`, EXIT_CONFIG, 'ask the chain instead: drop --head');
 }
 
-/** The head proxy's credentials, from the environment; none when unset. */
 function headerFrom(raw: string | undefined): Record<string, string> {
   if (raw === undefined || raw.trim() === '') return {};
   let parsed: unknown;

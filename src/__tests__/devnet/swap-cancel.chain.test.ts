@@ -1,7 +1,3 @@
-// Withdrawing an offer. A co-signed offer stays takeable until one of its coins
-// is spent or its validity ends, so cancelling spends one of the maker's coins
-// back to the maker; once that settles the chain refuses the offer from anyone.
-//
 //   ADA_TEST_NETWORK=preprod ADA_TEST_WALLET=preprod-test ADA_TEST_TAKER=preprod-test2 \
 //     npx vitest run src/__tests__/devnet/swap-cancel.chain.test.ts
 
@@ -21,7 +17,6 @@ describe(`cancelling a swap offer, against a live chain (${NETWORK})`, () => {
     expect(built.code ?? 'ok', built.message ?? '').toBe('ok');
     expect(built.id).toBe(resolveTxHash(decodeOffer(built.offer).tx));
 
-    // Only its maker can cancel it, and only once told to spend the fee.
     expect(ada(['swap', 'cancel', built.offer, '--wallet', TAKER, '--yes']).code).toBe('not_the_maker');
     expect(ada(['swap', 'cancel', built.offer]).code).toBe('invalid_args');
 
@@ -43,7 +38,6 @@ describe(`cancelling a swap offer, against a live chain (${NETWORK})`, () => {
     expect(seen!.takeable).toBe(false);
     expect(ada(['swap', 'sign', built.offer, '--wallet', TAKER, '--yes']).code).toBe('offer_coins_spent');
 
-    // Cancelling it again sends nothing: the chain already refuses it.
     const again = ada(['swap', 'cancel', built.offer, '--yes']);
     expect(again.code ?? 'ok', again.message ?? '').toBe('ok');
     expect(again).toMatchObject({ id: built.id, cancelled: true, txHash: null });

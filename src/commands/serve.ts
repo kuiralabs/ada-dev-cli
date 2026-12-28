@@ -1,20 +1,3 @@
-// ada serve: run commands one after another in one process that stays up.
-//
-// Starting the CLI costs its libraries' load before any command runs: half a second on a laptop, two and a half on a
-// busy ARM board. A program that runs many commands for the same wallet (an agent's home) pays that once with `serve`
-// instead of on every call.
-//
-// The protocol is one JSON object per line. A request on stdin:
-//   { "id": 1, "argv": ["balance", "--wallet", "alice"], "env": { ... }, "cwd": "/path" }
-// and its answer on stdout, the document the same command prints with `--json`:
-//   { "serve": 1, "id": 1, "document": { "ok": true, "command": "balance", ... } }
-// `env`, when given, is the whole environment for that command alone, as a separate run would get it; `cwd` is the
-// folder it runs in. Requests run one at a time, in the order they came. Only lines carrying `"serve"` are answers:
-// anything else a library prints on stdout is not, so it can never be mistaken for one. A first line says it is ready.
-//
-// Not served: `serve` itself, and commands that read stdin (`wallet import` reads a recovery phrase there, which here
-// is the request stream): run those as a separate `ada` call.
-
 import { createInterface } from 'node:readline';
 import type { Args } from '../lib/argv.ts';
 import { loaderFor } from '../lib/commands.ts';
@@ -30,7 +13,6 @@ interface Request {
   readonly cwd?: string;
 }
 
-/** Why a request can't be served, or null when it can. */
 function refusal(argv: readonly string[]): string | null {
   if (argv[0] === 'serve') return 'serve does not run inside serve';
   if (argv[0] === 'wallet' && argv[1] === 'import') return 'wallet import reads its phrase on stdin, which serve uses for requests: run it as its own `ada` call';
@@ -42,6 +24,7 @@ function failure(command: string, code: string, message: string): Record<string,
   return { ok: false, error: true, command, code, message };
 }
 
+// "serve" distinguishes protocol replies from stray library output on stdout.
 function answer(id: Request['id'] | null, document: Record<string, unknown>): void {
   process.stdout.write(JSON.stringify({ serve: SERVE_PROTOCOL, id, document }) + '\n');
 }
@@ -62,7 +45,6 @@ function parseRequest(line: string): Request | string {
   return { id, argv: argv as string[], env: env as Record<string, string> | undefined, cwd: cwd as string | undefined };
 }
 
-/** Runs one request as a separate run would see it: its own environment and folder, put back afterwards. */
 async function serveOne(request: Request): Promise<Record<string, unknown>> {
   const [name, ...rest] = request.argv;
   const refused = refusal(request.argv);

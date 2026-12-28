@@ -1,5 +1,3 @@
-// Which coins of the chain a deposit into a Hydra head takes: whole coins, enough to cover what is asked, and only
-// coins that hold some of it.
 import { describe, expect, it } from 'vitest';
 import type { UTxO } from '@meshsdk/common';
 import { coinsCovering, depositProblem } from '../commands/head.ts';
@@ -39,8 +37,7 @@ describe('what a deposit may ask for', () => {
 });
 
 describe('a deposit refused for a coin already spent', () => {
-  // The refusal the head's node gave on preprod, 26 Nov, for a deposit drafted with the operator's fee coin while
-  // another deposit was spending it: the spent input comes first, then the value it leaves unbalanced.
+  // Real hydra-node refusal when another deposit spent the operator's fee coin: BadInputsUTxO followed by ValueNotConservedUTxO.
   const refusal = JSON.stringify({ tag: 'PostTxOnChainFailed', error: ['ConwayUtxowFailure (UtxoFailure (BadInputsUTxO (NonEmptySet (fromList [TxIn (TxId {unTxId = SafeHash "648b854247fd9907726a90079f7c5ba4f4a4dffa7c2b4ff4facb500d0df96359"}) (TxIx {unTxIx = 2})]))))', 'ConwayUtxowFailure (UtxoFailure (ValueNotConservedUTxO Mismatch (RelEQ) {supplied: MaryValue (Coin 492749700) (MultiAsset (fromList [(PolicyID {policyID = ScriptHash "fe1497f7e1cc4d6ddb25d56340a24a7910c0f0bc8f6802d1cac769aa"},fromList [])])) ...}))'] });
 
   it('names the spent input, and only it', () => {

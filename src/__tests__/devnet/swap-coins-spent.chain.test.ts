@@ -1,11 +1,4 @@
-// An offer whose coins were spent since it was built can never be taken: the
-// chain refuses the whole transaction. Before 22 Nov 2026 inspect called such
-// an offer safe to sign and sign signed it, and only the chain said no.
-//
-// Two offers are built over the same coins and one is completed, which moves
-// 2 ADA from the maker for 1 ADA from the taker. The other must then say its
-// coins are spent, and sign and submit must refuse it.
-//
+// Moves 2 ADA from the maker for 1 ADA from the taker on a live chain:
 //   ADA_TEST_NETWORK=preprod ADA_TEST_WALLET=preprod-test ADA_TEST_TAKER=preprod-test2 \
 //     npx vitest run src/__tests__/devnet/swap-coins-spent.chain.test.ts
 
@@ -35,11 +28,9 @@ describe(`an offer whose coins are spent, against a live chain (${NETWORK})`, ()
     expect(signed.code ?? 'ok', signed.message ?? '').toBe('ok');
     const sent = ada(['swap', 'submit', signed.offer]);
     expect(sent.code ?? 'ok', sent.message ?? '').toBe('ok');
-    // An offer's id is the hash it settles under.
     expect(sent.txHash).toBe(second.id);
     expect(signed.id).toBe(second.id);
 
-    // Wait until the chain no longer lists the coins the taken offer spent.
     let seen: Record<string, any> | undefined;
     for (let i = 0; i < CONFIRM_TRIES; i++) {
       await settle();
@@ -51,7 +42,6 @@ describe(`an offer whose coins are spent, against a live chain (${NETWORK})`, ()
     expect(seen!.safeToSign).toBe(false);
     expect(seen!.warnings.join(' ')).toMatch(/been spent since it was built/);
 
-    // The coins it names are ones the taken offer spent.
     const takenInputs = spentCoins(decodeOffer(second.offer).tx, []).map((c) => c.ref);
     for (const ref of seen!.spentCoins) expect(takenInputs).toContain(ref);
 

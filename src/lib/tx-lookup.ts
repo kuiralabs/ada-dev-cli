@@ -1,12 +1,7 @@
-// Where the chain recorded a transaction: its block, the block's time, and the
-// fee it paid.
-//
-// MeshJS reads a transaction through the provider's transaction-details query,
-// which every provider serves except DijkstraNet's Koios (no `tx_info`, run on
-// 22 Nov 2026). There, a transaction's block is found from how many blocks
-// confirm it, counted back from the tip, and checked against the block's own
-// list of transactions, since a block can arrive between the two reads. Its fee
-// is not served there, so it is reported missing, and why.
+// Resolves a transaction's block, time, and fee. Where a Koios instance lacks
+// `tx_info` (e.g. DijkstraNet), falls back to locating the block via confirmation
+// count from the tip and verifying membership in `block_txs`, reporting the fee
+// as unavailable.
 
 import { KoiosProvider } from '@meshsdk/core';
 import type { Provider } from './mesh.ts';
@@ -16,9 +11,7 @@ import type { ResolvedNetwork } from './cli-config.ts';
 import { KOIOS_ENDPOINTS } from './constants.ts';
 import { resolveSlotConfig, slotToMs } from './slot-config.ts';
 
-/** How long one chain-service request may take. */
 const REQUEST_TIMEOUT_MS = 15_000;
-/** Why a fee is missing where the chain service does not serve a transaction's details. */
 export const FEE_NOT_SERVED = "this network's chain service does not serve a transaction's fee";
 
 export interface OnChain {
@@ -92,13 +85,11 @@ async function timeOfSlot(provider: Provider, network: ResolvedNetwork, slot: nu
   }
 }
 
-/** How many blocks confirm `hash` on a Koios; undefined while none does. */
 async function koiosConfirmations(base: string, hash: string): Promise<number | undefined> {
   const rows = await koios(base, KOIOS_ENDPOINTS.txStatus, { _tx_hashes: [hash] }) as { num_confirmations?: unknown }[];
   return positive(rows[0]?.num_confirmations);
 }
 
-/** A block's height, read from the block itself. */
 async function koiosBlockHeight(base: string, blockHash: string): Promise<number | undefined> {
   const rows = await koios(base, `${KOIOS_ENDPOINTS.blocks}?hash=eq.${blockHash}&select=block_height`) as { block_height?: unknown }[];
   return positive(rows[0]?.block_height);
@@ -106,7 +97,6 @@ async function koiosBlockHeight(base: string, blockHash: string): Promise<number
 
 interface KoiosBlock { hash: string; block_height: number; block_time: number; abs_slot: number }
 
-/** The block holding `hash`, found from its confirmations and checked against the block's own transactions. */
 async function fromBlocks(provider: Provider, base: string, hash: string, confirmations: number): Promise<OnChain> {
   const tip = await fetchTip(provider);
   const unplaced: OnChain = { feeUnavailable: FEE_NOT_SERVED };
@@ -130,7 +120,6 @@ async function fromBlocks(provider: Provider, base: string, hash: string, confir
   return unplaced;
 }
 
-/** One Koios request: a GET, or a POST when `body` is given. Sends a token only when ADA_KOIOS_TOKEN is set. */
 async function koios(base: string, path: string, body?: unknown): Promise<unknown[]> {
   const token = process.env.ADA_KOIOS_TOKEN;
   const res = await fetch(`${base}${path}`, {

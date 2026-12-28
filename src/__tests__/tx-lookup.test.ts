@@ -1,12 +1,3 @@
-// Where a transaction was recorded, on a chain service without transaction
-// details. DijkstraNet's Koios answers 404 to `tx_info` (run on 22 Nov 2026),
-// so `tx status` called every transaction there not found, forever. Its block
-// is now found from its confirmations, counted back from the tip, and checked
-// against the block's own transactions.
-//
-// The service here is a real HTTP server on this machine answering with what
-// DijkstraNet's Koios answered for one of its transactions that day.
-
 import { describe, it, expect, afterEach } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -18,7 +9,6 @@ import { confirmedAt, FEE_NOT_SERVED } from '../lib/tx-lookup.ts';
 const TX = 'f3bef0f5ae268aac3f0ff75ea1ea26111c2f41c533b05c9bde308c4a979aad1d';
 const BLOCK = { hash: '65e3eafbf5fee2badac69e7da523963305e6742828a17a7ae2ca5fdc7569035a', block_height: 150514, block_time: 1795380272, abs_slot: 3098672 };
 const CONFIRMATIONS = 469;
-// The next block, holding another transaction.
 const NEXT = { hash: 'b'.repeat(64), block_height: 150515, block_time: 1795380290, abs_slot: 3098690 };
 const OTHER_TX = 'c'.repeat(64);
 
@@ -82,8 +72,6 @@ describe('a transaction on a chain service without transaction details', () => {
   }, 30_000);
 
   it('is still placed right when a block arrived between reading its confirmations and the tip', async () => {
-    // The tip is one block higher than the confirmations count from, so the counted block is the next one, which does
-    // not hold the transaction; the block's own list says so, and the one before does.
     const { network, provider } = providerFor(await dijkstraKoios(BLOCK.block_height + CONFIRMATIONS));
     const found = await confirmedAt(provider, network, TX);
     expect(found?.block).toBe(BLOCK.block_height);

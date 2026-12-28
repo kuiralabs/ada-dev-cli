@@ -120,7 +120,7 @@ async function build(args: Args): Promise<void> {
   // Each side is chosen against what actually leaves it, the floor included. The
   // counterparty's leftover comes back as its own output, so their coins are
   // taken until it can stand alone: a coin of 1.16 ADA and tokens covers 1 ADA,
-  // yet leaves 0.16 ADA with the tokens, under the ledger's minimum (22 Nov 2026).
+  // yet leaves 0.16 ADA with the tokens, under the ledger's minimum.
   const mine = selectFor(myUtxos, toTaker.amount, 'you');
   const theirs = selectFor(theirUtxos, toMaker.amount, 'the counterparty',
     (leftover) => leftover.length === 0 || withMinValue(counterparty, leftover, params.coinsPerUtxoSize).adaAttached === 0n);
@@ -153,7 +153,7 @@ async function build(args: Args): Promise<void> {
     // The maker's other coins, for the fee when the chosen ones fall short.
     .selectUtxosFrom(myUtxos.filter((u) => !mine.chosen.includes(u)))
     .changeAddress(ctx.payment)          // the maker's leftover, and the fee
-    .invalidHereafter(endSlot)           // the chain refuses it from this slot on
+    .invalidHereafter(endSlot)
     .setNetwork(meshNetworkName(ctx.network.name));
 
   let unsignedTx: string;
@@ -198,8 +198,6 @@ async function build(args: Args): Promise<void> {
     makerSigned: true,
     createdAt: now,
     ...(ctx.provider instanceof HeadProvider ? { inHead: true as const } : {}),
-    // When the chain stops accepting it, by the network's own timing when that
-    // agrees with the tip, else by this machine's clock.
     expiresAt: timing.verified
       ? Math.floor(slotToMs(endSlot, timing.config) / 1000)
       : now + expirySeconds,
@@ -281,9 +279,7 @@ async function inspect(args: Args): Promise<void> {
   const youGive = effect.losses;
   const youGet = effect.gains;
 
-  // A coin either party spent since the offer was built can never be spent by
-  // it: the chain refuses the whole transaction, so the offer is dead.
-  // An observer holds neither side, so the maker's coins are read as well.
+  // An observer holds neither side, so fetch the maker's UTxOs too.
   const makerUtxos = iAmTaker || iAmMaker ? [] : await ctx.provider.fetchAddressUTxOs(offer.maker.address);
   const spent = spentCoins(offer.tx, [...myUtxos, ...theirUtxos, ...makerUtxos]);
   if (spent.length > 0) {
@@ -311,12 +307,8 @@ async function inspect(args: Args): Promise<void> {
       takerAddress: offer.taker.address,
       makerSigned: offer.makerSigned,
       expired,
-      // Coins the transaction spends that are no longer unspent: any one means
-      // the offer can never be taken.
       spentCoins: spent.map((c) => c.ref),
       takeable: !expired && spent.length === 0 && networkMatches,
-      // From the transaction's validity end when it has one: the offer's own
-      // figure is the sender's claim.
       expiresAt: new Date(expiry.expiresAtMs).toISOString(),
       validUntilSlot: expiry.validUntilSlot ?? null,
       safeToSign: !expired && spent.length === 0 && networkMatches && iAmTaker && offer.makerSigned
@@ -394,8 +386,7 @@ async function sign(args: Args): Promise<void> {
   const signed = await ctx.wallet.signTx(offer.tx, true);
   const completed = encodeOffer({ ...offer, tx: signed });
 
-  // --submit: sent at once, in this same run. The checks submit would repeat (expiry, coins unspent) were made just
-  // above, and a second process would pay the tool's start again: seconds on a slow machine.
+  // Expiry and unspent-coin checks already ran above, so send directly.
   if (hasFlag(args, 'submit')) {
     const txHash = await sendSwap(ctx, signed);
     if (json) {
@@ -473,14 +464,7 @@ async function sendSwap(ctx: Awaited<ReturnType<typeof openActive>>, tx: string)
 
 // ── cancel ──────────────────────────────────────────────────────────────────
 
-/**
- * Withdraws an offer the active wallet made. Its transaction holds both
- * parties' coins and the maker has signed it, so it stays takeable until one of
- * those coins is spent or its validity ends: cancelling spends one of the
- * maker's coins back to the maker, after which the chain refuses the offer from
- * anyone. An offer already dead (a coin spent, or past its validity end) needs
- * nothing sent.
- */
+/** Invalidates an offer by spending one of the maker's inputs back to the maker; no-op if already dead. */
 async function cancel(args: Args): Promise<void> {
   const json = hasFlag(args, 'json');
   const offer = decodeOffer(requireOfferArg(args));
@@ -570,7 +554,6 @@ export function parseOfferExpiry(raw: string | undefined): number {
   return seconds;
 }
 
-/** Refuses an offer whose transaction spends a coin that is already spent. */
 function assertCoinsUnspent(offer: SwapOffer, unspent: Utxo[]): void {
   const spent = spentCoins(offer.tx, unspent);
   if (spent.length === 0) return;
@@ -583,7 +566,6 @@ function assertCoinsUnspent(offer: SwapOffer, unspent: Utxo[]): void {
 interface OfferExpiry {
   expired: boolean;
   expiresAtMs: number;
-  /** The transaction's own validity end; undefined when it has none. */
   validUntilSlot?: number;
 }
 
@@ -611,7 +593,6 @@ async function offerExpiry(offer: SwapOffer, ctx: { provider: Provider; network:
   return { expired, expiresAtMs, validUntilSlot: endSlot };
 }
 
-/** Refuses an offer read where its coins are not: in a head for an offer of the chain, or the other way round. */
 function assertPlace(offer: SwapOffer, provider: Provider): void {
   const problem = placeProblem(offer, provider instanceof HeadProvider);
   if (problem) throw new AdaError(problem.code, problem.message, EXIT_CHAIN_REJECTED, problem.hint);

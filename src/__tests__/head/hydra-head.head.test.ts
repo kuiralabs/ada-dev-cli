@@ -1,19 +1,7 @@
-// A swap inside a Hydra head, through the same commands as on the chain.
-//
-// A real hydra-node 2.4.2 runs an offline head (no chain behind it) holding two
-// fresh wallets' coins: the maker's ADA and asset A, the taker's ADA and asset B.
-// The maker builds an offer with `--head`, the taker inspects, signs and submits
-// it with `--head`, and the head's coins must then be exactly swapped, with no
-// fee taken, since a head's ledger charges none.
-//
-// The time still comes from preprod (a head has no blocks), so this needs Docker
-// with the hydra-node image and preprod's public Koios:
-//
+// Runs an offline hydra-node in Docker; still needs preprod Koios for slot time (a head has no blocks):
 //   docker pull ghcr.io/cardano-scaling/hydra-node:2.4.2
 //   npm run test:head
-//
-// Deposits and withdrawals are not here: they need a head with a chain behind it (an offline head never answers a
-// withdrawal, having no chain to pay it out on). They were run live on preprod, 26 Nov.
+// Deposits and withdrawals are excluded because an offline head has no chain behind it to settle them.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
@@ -38,7 +26,6 @@ const ASSET_B = `${POLICY}${Buffer.from('CitySilk').toString('hex')}`;
 const home = mkdtempSync(join(tmpdir(), 'ada-head-home-'));
 const work = mkdtempSync(join(tmpdir(), 'ada-head-work-'));
 
-/** The CLI as a user runs it, in its own home folder, parsed as its JSON contract. */
 function ada(args: string[], wallet?: string): Record<string, any> {
   const argv = [...args, '--network', 'preprod', ...(wallet ? ['--wallet', wallet] : []), '--json'];
   try {
@@ -52,7 +39,6 @@ function ada(args: string[], wallet?: string): Record<string, any> {
   }
 }
 
-/** The CLI's refusal, as its JSON contract writes it on stdout; throws if the command did not fail. */
 function refusal(args: string[]): Record<string, any> {
   try {
     execFileSync('npx', ['tsx', CLI, ...args, '--network', 'preprod', '--json'], {
@@ -68,7 +54,6 @@ function headUtxo(): Record<string, { address: string; value: Record<string, any
   return JSON.parse(execFileSync('curl', ['-sf', `${HEAD}/snapshot/utxo`], { encoding: 'utf8', timeout: 10_000 }));
 }
 
-/** What an address holds in the head: lovelace, and each asset by its unit. */
 function holdings(address: string): Record<string, bigint> {
   const held: Record<string, bigint> = {};
   for (const out of Object.values(headUtxo()).filter((o) => o.address === address)) {
